@@ -29,8 +29,8 @@ from .const import (
     DOMAIN,
 )
 from .protocol import (
+    DEVICE_TYPES,
     P1_DEVICE_TYPE,
-    STATE_STALE_AFTER,
     TMP_DEVICE_TYPE,
     RealtimeMeasurement,
     batch_deadline,
@@ -145,9 +145,9 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
                         self.device_id,
                         self._on_state,
                         self._on_state_connection,
-                        stale_after=STATE_STALE_AFTER.get(
-                            self.device_type, STATE_STALE_AFTER[P1_DEVICE_TYPE]
-                        ),
+                        stale_after=DEVICE_TYPES.get(
+                            self.device_type, DEVICE_TYPES[P1_DEVICE_TYPE]
+                        ).stale_after,
                     )
                 ),
                 f"{DOMAIN}_state_{self.device_id}",

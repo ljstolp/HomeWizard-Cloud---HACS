@@ -246,7 +246,7 @@ async def test_thermohygrometer_discovery(hass: HomeAssistant) -> None:
     selector = next(iter(result["data_schema"].schema.values()))
     labels = {option["value"]: option["label"] for option in selector.config["options"]}
     assert labels == {
-        DEVICE_ID: "P1 meter (Huis oma) — P1 meter",
+        DEVICE_ID: "P1 meter (Huis oma) — P1 Meter",
         TMP_ID: "Kitchen (Home) — Temperature Humidity Meter",
     }
     with patch(
@@ -438,10 +438,18 @@ async def test_thermohygrometer_streams(
     assert hass.states.get(cloud).state == "on"
 
 
-async def test_unknown_device_model(tmp_entry) -> None:
-    tmp_entry.runtime_data.device_type = "future_device"
-    entity = HomeWizardCloudEntity(tmp_entry.runtime_data, "cloud_connection")
+async def test_unknown_device_type(hass: HomeAssistant, streams: FakeStreams) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=DEVICE_ID,
+        data={**ENTRY_DATA, CONF_DEVICE_TYPE: "future_device"},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity = HomeWizardCloudEntity(entry.runtime_data, "cloud_connection")
     assert entity.device_info["model"] == "HomeWizard device (cloud)"
+    assert streams.stale_after == 120
 
 
 async def test_thermohygrometer_battery(

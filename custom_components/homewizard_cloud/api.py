@@ -11,7 +11,7 @@ import json
 import logging
 import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Set
 from typing import Any
 
 import aiohttp
@@ -128,7 +128,7 @@ class HomeWizardCloudClient:
     # ------------------------------------------------------------ http API
 
     async def async_get_devices(
-        self, device_types: set[str] | frozenset[str] | None = SUPPORTED_DEVICE_TYPES
+        self, device_types: Set[str] | None = SUPPORTED_DEVICE_TYPES
     ) -> list[CloudDevice]:
         """Return supported devices of the account, or filter by the given types."""
         for attempt in range(2):
@@ -359,7 +359,7 @@ async def async_validate(
     session: aiohttp.ClientSession,
     email: str,
     password: str,
-    device_types: set[str] | frozenset[str] | None = SUPPORTED_DEVICE_TYPES,
+    device_types: Set[str] | None = SUPPORTED_DEVICE_TYPES,
 ) -> list[CloudDevice]:
     """Log in and return supported devices, or filter by the given types."""
     client = HomeWizardCloudClient(session, email, password)

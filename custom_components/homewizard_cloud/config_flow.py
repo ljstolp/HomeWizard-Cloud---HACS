@@ -41,12 +41,11 @@ from .const import (
     DEFAULT_REALTIME,
     DEFAULT_REALTIME_INTERVAL,
     DEFAULT_THREE_PHASES,
-    DEVICE_TYPE_LABELS,
     DOMAIN,
     MAX_REALTIME_INTERVAL,
     MIN_REALTIME_INTERVAL,
 )
-from .protocol import P1_DEVICE_TYPE, CloudDevice
+from .protocol import DEVICE_TYPES, P1_DEVICE_TYPE, CloudDevice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -146,7 +145,7 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
                     SelectOptionDict(
                         value=d.device_id,
                         label=(
-                            f"{_title(d)} — {DEVICE_TYPE_LABELS[d.device_type]}"
+                            f"{_title(d)} — {DEVICE_TYPES[d.device_type].default_name}"
                             if mixed_types
                             else _title(d)
                         ),

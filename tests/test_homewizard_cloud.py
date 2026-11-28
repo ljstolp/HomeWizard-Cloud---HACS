@@ -7,8 +7,10 @@ These import ``protocol.py`` directly, so they need no Home Assistant install:
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import sys
+from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -305,3 +307,53 @@ def test_batch_interval_fallback():
     for interval in (None, 0, -1, True, "invalid", "nan", float("inf")):
         message["state"] = {"batch_send_interval_m": interval}
         assert protocol.batch_deadline(message) == expected
+
+
+def test_device_type_descriptions():
+    assert protocol.DEVICE_TYPES
+    assert protocol.DEVICE_TYPES.keys() == protocol.SUPPORTED_DEVICE_TYPES
+    for description in protocol.DEVICE_TYPES.values():
+        assert description.default_name
+        assert description.model
+        assert description.stale_after > 0
+        with pytest.raises(FrozenInstanceError):
+            description.model = "Changed"
+
+
+def test_device_types_have_one_table():
+    module = ast.parse(_MODULE.read_text())
+    type_constants = {
+        node.target.id
+        for node in module.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and isinstance(node.value, ast.Constant)
+        and node.value.value in protocol.DEVICE_TYPES
+    }
+    tables = []
+    for path in _MODULE.parent.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            elements = (
+                node.keys
+                if isinstance(node, ast.Dict)
+                else node.elts
+                if isinstance(node, (ast.Set, ast.List, ast.Tuple))
+                else ()
+            )
+            if any(
+                (isinstance(element, ast.Name) and element.id in type_constants)
+                or (
+                    isinstance(element, ast.Constant)
+                    and element.value in protocol.DEVICE_TYPES
+                )
+                for element in elements
+            ):
+                tables.append(path.name)
+    assert tables == ["protocol.py"]
+
+
+def test_unknown_device_name():
+    locations = [
+        {"devices": [{"type": "future_device", "device_id": "future_device/0011"}]}
+    ]
+    assert protocol.parse_locations(locations, None)[0].name == "Device"

@@ -21,6 +21,7 @@ later implementations (jtebbens/com.homewizard, MauroDruwel/homewizard-cloud):
 
 from __future__ import annotations
 
+from collections.abc import Set
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -45,20 +46,35 @@ HELLO_VERSION: Final = (
 
 P1_DEVICE_TYPE: Final = "p1dongle"
 TMP_DEVICE_TYPE: Final = "thermohygrometer"
-SUPPORTED_DEVICE_TYPES: Final = frozenset({P1_DEVICE_TYPE, TMP_DEVICE_TYPE})
+
+
+@dataclass(frozen=True, slots=True)
+class CloudDeviceType:
+    """Metadata for one supported cloud device type."""
+
+    default_name: str
+    model: str
+    stale_after: float
+
+
+DEVICE_TYPES: Final = {
+    P1_DEVICE_TYPE: CloudDeviceType(
+        default_name="P1 Meter",
+        model="Wi-Fi P1 Meter (cloud)",
+        # The state stream normally pushes a patch at least every ~40 s.
+        stale_after=120,
+    ),
+    TMP_DEVICE_TYPE: CloudDeviceType(
+        default_name="Temperature Humidity Meter",
+        model="Temperature Humidity Meter (cloud)",
+        # Probe 2026-11-28: HWE-TMP sends a batch every batch_send_interval_m (60 min).
+        stale_after=2 * 60 * 60,
+    ),
+}
+SUPPORTED_DEVICE_TYPES: Final = frozenset(DEVICE_TYPES)
 STATE_MESSAGE_TYPES: Final = frozenset(
-    {"p1dongle", "thermohygrometer", "energysocket", "watermeter"}
+    {*SUPPORTED_DEVICE_TYPES, "energysocket", "watermeter"}
 )
-DEFAULT_DEVICE_NAMES: Final = {
-    P1_DEVICE_TYPE: "P1 Meter",
-    TMP_DEVICE_TYPE: "Temperature Humidity Meter",
-}
-STATE_STALE_AFTER: Final = {
-    # The state stream normally pushes a patch at least every ~40 s.
-    P1_DEVICE_TYPE: 120,
-    # Probe 2026-11-28: HWE-TMP sends a batch every batch_send_interval_m (60 min).
-    TMP_DEVICE_TYPE: 2 * 60 * 60,
-}
 # A sleeping device that misses two batches plus this margin is unavailable. The
 # interval is in minutes, like ``batch_send_interval_m``; the margin in seconds.
 DEFAULT_BATCH_INTERVAL_M: Final = 60
@@ -118,7 +134,7 @@ def extract_token(response: Any) -> str | None:
 
 
 def parse_locations(
-    data: Any, device_types: set[str] | frozenset[str] | None = SUPPORTED_DEVICE_TYPES
+    data: Any, device_types: Set[str] | None = SUPPORTED_DEVICE_TYPES
 ) -> list[CloudDevice]:
     """Return the devices from a ``/locations`` response.
 
@@ -141,11 +157,13 @@ def parse_locations(
                 continue
             if device_types is not None and kind not in device_types:
                 continue
+            description = DEVICE_TYPES.get(kind)
             devices.append(
                 CloudDevice(
                     device_id=device_id,
                     name=str(
-                        raw.get("name") or DEFAULT_DEVICE_NAMES.get(kind, "Device")
+                        raw.get("name")
+                        or (description.default_name if description else "Device")
                     ),
                     device_type=kind,
                     location_id=location_id,
