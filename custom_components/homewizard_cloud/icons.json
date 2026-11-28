@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "sensor": {
+      "battery": {
+        "default": "mdi:battery",
+        "state": {
+          "low": "mdi:battery-low",
+          "medium": "mdi:battery-medium",
+          "high": "mdi:battery-high"
+        }
+      }
+    }
+  }
+}

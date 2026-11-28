@@ -348,6 +348,7 @@ TMP_SENSORS: tuple[HWCloudSensorDescription, ...] = (
     _state_key(
         "active_temperature_ext_c",
         translation_key="temperature",
+        suggested_display_precision=1,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -355,6 +356,7 @@ TMP_SENSORS: tuple[HWCloudSensorDescription, ...] = (
     _state_key(
         "active_humidity_pct",
         translation_key="humidity",
+        suggested_display_precision=0,
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.HUMIDITY,
         state_class=SensorStateClass.MEASUREMENT,

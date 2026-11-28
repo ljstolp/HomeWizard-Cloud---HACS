@@ -118,7 +118,7 @@ depends on the device and smart meter (single or three phase, gas, DSMR version)
 |---|---|---|
 | Temperature | `active_temperature_ext_c` | HWE-TMP, °C, measurement |
 | Humidity | `active_humidity_pct` | HWE-TMP, %, measurement |
-| Battery | `battery` | HWE-TMP, Low / Medium / High; unknown for other values |
+| Battery | `battery` | HWE-TMP, Diagnostic; Low / Medium / High; unknown for other values |
 | Power, Power phase 1–3 | `active_power_w`, `active_power_l1..3_w` | Positive = import, negative = export |
 | Voltage (phase 1–3), Current (phase 1–3) | `active_voltage_*`, `active_current_*` | |
 | Energy import / export | `total_power_import_kwh`, otherwise the sum of T1–T4 | Works with the Energy dashboard |
@@ -135,7 +135,10 @@ depends on the device and smart meter (single or three phase, gas, DSMR version)
 When the cloud reports a P1 meter as offline (`online: false`), its state sensors
 become *unavailable*. HWE-TMP sensors stay available while the state stream is
 connected. The battery meter sleeps between hourly batches, so it has no meter
-online sensor. Its Wi-Fi strength sensor is disabled by default, as for P1.
+online sensor. If it misses two batches plus a five-minute margin, its state sensors
+become *unavailable*. This uses `offline_since` and `batch_send_interval_m` from the
+cloud. A new batch restores availability. Its Wi-Fi strength sensor is disabled by
+default, as for P1.
 
 ## How it works
 
@@ -152,8 +155,9 @@ online sensor. Its Wi-Fi strength sensor is disabled by default, as for P1.
 
 Both streams reconnect automatically with an increasing delay (10 s up to 5 min).
 After 120 s without data from a P1 meter, or 2 hours from a HWE-TMP, the
-integration resubscribes. If nothing arrives within another 30 s, it reconnects. Sensors stay available for 3 minutes during a reconnect,
-so short hiccups don't leave gaps.
+integration resubscribes. If nothing arrives within another 30 s, it reconnects.
+Sensors stay available for 3 minutes during a reconnect, so short hiccups don't leave
+gaps.
 
 ## Diagnostics
 

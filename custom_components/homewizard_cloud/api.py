@@ -20,10 +20,9 @@ from .protocol import (
     AUTH_URL,
     LOCATIONS_URL,
     MAIN_WS_URL,
-    P1_DEVICE_TYPE,
     REALTIME_WS_URL,
     STATE_MESSAGE_TYPES,
-    TMP_DEVICE_TYPE,
+    SUPPORTED_DEVICE_TYPES,
     TOKEN_RENEW_MARGIN,
     CloudDevice,
     RealtimeMeasurement,
@@ -43,10 +42,7 @@ _LOGGER = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 HELLO_TIMEOUT = 15
-# Resubscribe after silence, then reconnect after STALE_GRACE more seconds.
-STALE_AFTER = 120
-# Battery meters send a batch about once per hour.
-TMP_STALE_AFTER = 2 * 60 * 60
+# Reconnect if resubscribing produces no state within this many seconds.
 STALE_GRACE = 30
 # Realtime stream: reconnect when silent for this long.
 REALTIME_STALE_AFTER = 60
@@ -132,9 +128,9 @@ class HomeWizardCloudClient:
     # ------------------------------------------------------------ http API
 
     async def async_get_devices(
-        self, device_type: str | None = "p1dongle"
+        self, device_types: set[str] | frozenset[str] | None = SUPPORTED_DEVICE_TYPES
     ) -> list[CloudDevice]:
-        """Return the devices of the account (P1 dongles by default)."""
+        """Return supported devices of the account, or filter by the given types."""
         for attempt in range(2):
             token = await self.async_get_token()
             try:
@@ -154,7 +150,7 @@ class HomeWizardCloudClient:
             except (aiohttp.ClientError, TimeoutError, ValueError) as err:
                 raise CannotConnect(f"Locations request failed: {err}") from err
             try:
-                return parse_locations(data, device_type)
+                return parse_locations(data, device_types)
             except TypeError as err:
                 raise CannotConnect(str(err)) from err
         raise CannotConnect("Locations request kept being rejected")
@@ -170,6 +166,8 @@ class HomeWizardCloudClient:
         device_id: str,
         on_state: StateCallback,
         on_connection: ConnectionCallback,
+        *,
+        stale_after: float,
     ) -> None:
         """Keep the device state stream running until cancelled.
 
@@ -179,7 +177,9 @@ class HomeWizardCloudClient:
         backoff = BACKOFF_MIN
         while True:
             try:
-                received = await self._state_session(device_id, on_state, on_connection)
+                received = await self._state_session(
+                    device_id, on_state, on_connection, stale_after=stale_after
+                )
             except AuthenticationError:
                 on_connection(False)
                 raise
@@ -198,6 +198,8 @@ class HomeWizardCloudClient:
         device_id: str,
         on_state: StateCallback,
         on_connection: ConnectionCallback,
+        *,
+        stale_after: float,
     ) -> bool:
         """Run one state WebSocket session. Returns whether data was received."""
         received = False
@@ -221,11 +223,6 @@ class HomeWizardCloudClient:
 
             document: dict[str, Any] | None = None
             resubscribed = False
-            stale_after = (
-                TMP_STALE_AFTER
-                if device_id.split("/", 1)[0] == TMP_DEVICE_TYPE
-                else STALE_AFTER
-            )
             while True:
                 timeout = STALE_GRACE if resubscribed else stale_after
                 try:
@@ -362,12 +359,12 @@ async def async_validate(
     session: aiohttp.ClientSession,
     email: str,
     password: str,
-    device_type: str | None = P1_DEVICE_TYPE,
+    device_types: set[str] | frozenset[str] | None = SUPPORTED_DEVICE_TYPES,
 ) -> list[CloudDevice]:
-    """Log in and return devices, filtered to P1 meters by default."""
+    """Log in and return supported devices, or filter by the given types."""
     client = HomeWizardCloudClient(session, email, password)
     await client.async_authenticate()
-    return await client.async_get_devices(device_type)
+    return await client.async_get_devices(device_types)
 
 
 __all__ = [

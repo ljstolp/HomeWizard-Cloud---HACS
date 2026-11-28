@@ -5,9 +5,8 @@ from __future__ import annotations
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOCS_URL, DOMAIN, MANUFACTURER
+from .const import DEVICE_MODELS, DOCS_URL, DOMAIN, MANUFACTURER
 from .coordinator import HomeWizardCloudCoordinator
-from .protocol import DEVICE_MODELS
 
 
 class HomeWizardCloudEntity(CoordinatorEntity[HomeWizardCloudCoordinator]):
@@ -24,7 +23,9 @@ class HomeWizardCloudEntity(CoordinatorEntity[HomeWizardCloudCoordinator]):
             identifiers={(DOMAIN, device_id)},
             name=coordinator.config_entry.title,
             manufacturer=MANUFACTURER,
-            model=DEVICE_MODELS[coordinator.device_type],
+            model=DEVICE_MODELS.get(
+                coordinator.device_type, "HomeWizard device (cloud)"
+            ),
             serial_number=serial,
             configuration_url=DOCS_URL,
         )

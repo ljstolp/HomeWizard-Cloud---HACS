@@ -53,7 +53,7 @@ LOCATIONS = [
 ]
 
 
-def test_parse_locations_filters_p1():
+def test_parse_locations_filters_supported():
     devices = protocol.parse_locations(LOCATIONS)
     assert [d.device_id for d in devices] == ["p1dongle/5c2faf3c6a8a", "p1dongle/0011"]
     assert devices[0].location_name == "Thuis"
@@ -263,10 +263,12 @@ def test_thermohygrometer_locations() -> None:
         },
     ]
     assert [device.device_id for device in protocol.parse_locations(locations)] == [
-        "p1dongle/0011"
+        "p1dongle/0011",
+        "thermohygrometer/aabbcc000001",
+        "thermohygrometer/aabbcc000002",
     ]
     assert protocol.parse_locations(locations)[0].name == "P1 Meter"
-    devices = protocol.parse_locations(locations, "thermohygrometer")
+    devices = protocol.parse_locations(locations, {"thermohygrometer"})
     assert [device.name for device in devices] == [
         "Kitchen",
         "Temperature Humidity Meter",
@@ -274,3 +276,32 @@ def test_thermohygrometer_locations() -> None:
     assert devices[0].serial == "aabbcc000001"
     assert devices[0].location_name == "Home"
     assert len(protocol.parse_locations(locations, None)) == 3
+
+
+def test_batch_overdue():
+    now = datetime(2026, 11, 28, 20, 0, tzinfo=UTC)
+    message = {
+        "offline_since": "2026-11-28T17:55:00Z",
+        "state": {"batch_send_interval_m": 60},
+    }
+    assert protocol.batch_deadline(message) == now
+    assert protocol.batch_overdue(message, now)
+    message["offline_since"] = "2026-11-28T17:55:01Z"
+    assert not protocol.batch_overdue(message, now)
+    message["state"]["batch_send_interval_m"] = 30
+    message["offline_since"] = "2026-11-28T18:55:00Z"
+    assert protocol.batch_overdue(message, now)
+    for offline_since in ("", None, "invalid", 123):
+        message["offline_since"] = offline_since
+        assert protocol.batch_deadline(message) is None
+        assert not protocol.batch_overdue(message, now)
+    assert not protocol.batch_overdue({}, now)
+
+
+def test_batch_interval_fallback():
+    message = {"offline_since": "2026-11-28T17:55:00Z"}
+    expected = datetime(2026, 11, 28, 20, 0, tzinfo=UTC)
+    assert protocol.batch_deadline(message) == expected
+    for interval in (None, 0, -1, True, "invalid", "nan", float("inf")):
+        message["state"] = {"batch_send_interval_m": interval}
+        assert protocol.batch_deadline(message) == expected

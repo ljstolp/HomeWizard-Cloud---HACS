@@ -22,7 +22,8 @@ later implementations (jtebbens/com.homewizard, MauroDruwel/homewizard-cloud):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from math import isfinite
 from typing import Any, Final
 
 AUTH_URL: Final = (
@@ -44,11 +45,24 @@ HELLO_VERSION: Final = (
 
 P1_DEVICE_TYPE: Final = "p1dongle"
 TMP_DEVICE_TYPE: Final = "thermohygrometer"
-DEVICE_MODELS: Final = {
-    P1_DEVICE_TYPE: "Wi-Fi P1 Meter (cloud)",
-    TMP_DEVICE_TYPE: "Temperature Humidity Meter (cloud)",
+SUPPORTED_DEVICE_TYPES: Final = frozenset({P1_DEVICE_TYPE, TMP_DEVICE_TYPE})
+STATE_MESSAGE_TYPES: Final = frozenset(
+    {"p1dongle", "thermohygrometer", "energysocket", "watermeter"}
+)
+DEFAULT_DEVICE_NAMES: Final = {
+    P1_DEVICE_TYPE: "P1 Meter",
+    TMP_DEVICE_TYPE: "Temperature Humidity Meter",
 }
-STATE_MESSAGE_TYPES: Final = frozenset({*DEVICE_MODELS, "energysocket", "watermeter"})
+STATE_STALE_AFTER: Final = {
+    # The state stream normally pushes a patch at least every ~40 s.
+    P1_DEVICE_TYPE: 120,
+    # Probe 2026-11-28: HWE-TMP sends a batch every batch_send_interval_m (60 min).
+    TMP_DEVICE_TYPE: 2 * 60 * 60,
+}
+# A sleeping device that misses two batches plus this margin is unavailable. The
+# interval is in minutes, like ``batch_send_interval_m``; the margin in seconds.
+DEFAULT_BATCH_INTERVAL_M: Final = 60
+BATCH_OVERDUE_MARGIN: Final = 5 * 60
 
 # Used when the token response carries no ``expires_in``.
 DEFAULT_TOKEN_TTL: Final = 3300
@@ -104,11 +118,11 @@ def extract_token(response: Any) -> str | None:
 
 
 def parse_locations(
-    data: Any, device_type: str | None = P1_DEVICE_TYPE
+    data: Any, device_types: set[str] | frozenset[str] | None = SUPPORTED_DEVICE_TYPES
 ) -> list[CloudDevice]:
     """Return the devices from a ``/locations`` response.
 
-    ``device_type`` filters on the device type; ``None`` returns every device.
+    ``device_types`` defaults to supported types; ``None`` returns every device.
     """
     if not isinstance(data, list):
         raise TypeError(f"Expected a list of locations, got {type(data).__name__}")
@@ -125,18 +139,13 @@ def parse_locations(
             device_id = str(raw.get("device_id") or raw.get("identifier") or "")
             if not device_id:
                 continue
-            if device_type is not None and kind != device_type:
+            if device_types is not None and kind not in device_types:
                 continue
             devices.append(
                 CloudDevice(
                     device_id=device_id,
                     name=str(
-                        raw.get("name")
-                        or (
-                            "Temperature Humidity Meter"
-                            if kind == TMP_DEVICE_TYPE
-                            else "P1 Meter"
-                        )
+                        raw.get("name") or DEFAULT_DEVICE_NAMES.get(kind, "Device")
                     ),
                     device_type=kind,
                     location_id=location_id,
@@ -299,6 +308,26 @@ def _as_datetime(value: Any) -> datetime | None:
             return None
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     return None
+
+
+def batch_deadline(message: dict[str, Any]) -> datetime | None:
+    """Return when a sleeping device misses two batches, including the margin."""
+    offline_since = message.get("offline_since")
+    if not isinstance(offline_since, str):
+        return None
+    offline = _as_datetime(offline_since)
+    if offline is None:
+        return None
+    interval = _as_float(p1_state(message).get("batch_send_interval_m"))
+    if interval is None or not isfinite(interval) or interval <= 0:
+        interval = DEFAULT_BATCH_INTERVAL_M
+    return offline + timedelta(minutes=2 * interval, seconds=BATCH_OVERDUE_MARGIN)
+
+
+def batch_overdue(message: dict[str, Any], now: datetime) -> bool:
+    """Return whether a sleeping device has missed two batches and the margin."""
+    deadline = batch_deadline(message)
+    return deadline is not None and now >= deadline
 
 
 def parse_realtime(message: Any) -> RealtimeMeasurement | None:

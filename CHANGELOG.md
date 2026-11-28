@@ -6,6 +6,8 @@
 - The device picker lists both supported device types. Each device has its own entry.
 - HWE-TMP uses the state stream with a 2-hour silence limit. It has no realtime
   stream, phase options or meter online sensor. Readings stay available while it sleeps.
+- HWE-TMP sensors become unavailable after two missed batches and a five-minute margin.
+- Added state icons for the battery levels.
 - Added English and Dutch entity names and battery levels.
 - Diagnostics also redact IP addresses and network metadata.
 - P1 entity names, unique IDs and stream settings stay the same.

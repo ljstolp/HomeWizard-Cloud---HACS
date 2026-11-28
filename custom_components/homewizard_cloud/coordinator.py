@@ -14,10 +14,12 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .api import AuthenticationError, CannotConnect, HomeWizardCloudClient
 from .const import (
     CONF_DEVICE_ID,
+    CONF_DEVICE_TYPE,
     CONF_REALTIME,
     CONF_REALTIME_INTERVAL,
     CONF_THREE_PHASES,
@@ -26,7 +28,14 @@ from .const import (
     DEFAULT_THREE_PHASES,
     DOMAIN,
 )
-from .protocol import P1_DEVICE_TYPE, RealtimeMeasurement
+from .protocol import (
+    P1_DEVICE_TYPE,
+    STATE_STALE_AFTER,
+    TMP_DEVICE_TYPE,
+    RealtimeMeasurement,
+    batch_deadline,
+    batch_overdue,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,7 +80,7 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         )
         self.client = client
         self.device_id: str = entry.data[CONF_DEVICE_ID]
-        self.device_type = self.device_id.split("/", 1)[0]
+        self.device_type: str = entry.data.get(CONF_DEVICE_TYPE, P1_DEVICE_TYPE)
         options = entry.options
         self.realtime_enabled: bool = (
             self.device_type == P1_DEVICE_TYPE
@@ -96,6 +105,7 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         self._last_push = 0.0
         self._pending_push: CALLBACK_TYPE | None = None
         self._availability_check: CALLBACK_TYPE | None = None
+        self._batch_check: CALLBACK_TYPE | None = None
         self._tasks: list[asyncio.Task] = []
 
     # --------------------------------------------------------------- setup
@@ -132,7 +142,12 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
                 self.hass,
                 self._guard(
                     self.client.run_state_stream(
-                        self.device_id, self._on_state, self._on_state_connection
+                        self.device_id,
+                        self._on_state,
+                        self._on_state_connection,
+                        stale_after=STATE_STALE_AFTER.get(
+                            self.device_type, STATE_STALE_AFTER[P1_DEVICE_TYPE]
+                        ),
                     )
                 ),
                 f"{DOMAIN}_state_{self.device_id}",
@@ -174,11 +189,12 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         for task in self._tasks:
             task.cancel()
         self._tasks.clear()
-        for unsub in (self._pending_push, self._availability_check):
+        for unsub in (self._pending_push, self._availability_check, self._batch_check):
             if unsub is not None:
                 unsub()
         self._pending_push = None
         self._availability_check = None
+        self._batch_check = None
         await super().async_shutdown()
 
     # ------------------------------------------------------------ callbacks
@@ -189,6 +205,7 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         self._device = copy.deepcopy(document)
         self._last_state_update = time.time()
         self._first_state.set()
+        self._schedule_batch_check()
         self._schedule_push()
 
     @callback
@@ -258,6 +275,28 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
             self.hass, AVAILABILITY_GRACE + 1, _check
         )
 
+    @callback
+    def _schedule_batch_check(self) -> None:
+        """Re-evaluate availability when a sleeping device misses two batches."""
+        if self._batch_check is not None:
+            self._batch_check()
+            self._batch_check = None
+        if self.device_type != TMP_DEVICE_TYPE:
+            return
+        deadline = batch_deadline(self._device)
+        if deadline is None:
+            return
+        delay = (deadline - dt_util.utcnow()).total_seconds()
+        if delay <= 0:
+            return
+
+        @callback
+        def _check(_now: Any) -> None:
+            self._batch_check = None
+            self._push()
+
+        self._batch_check = async_call_later(self.hass, delay, _check)
+
     def _available(
         self, connected: bool, lost_at: float | None, has_data: bool
     ) -> bool:
@@ -273,6 +312,10 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
             realtime=self._realtime,
             state_available=self._available(
                 self._state_connected, self._state_lost_at, bool(self._device)
+            )
+            and (
+                self.device_type != TMP_DEVICE_TYPE
+                or not batch_overdue(self._device, dt_util.utcnow())
             ),
             realtime_available=self._available(
                 self._realtime_connected,

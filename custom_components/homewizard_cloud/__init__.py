@@ -21,7 +21,7 @@ PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 async def async_setup_entry(
     hass: HomeAssistant, entry: HomeWizardCloudConfigEntry
 ) -> bool:
-    """Set up one P1 meter from a config entry."""
+    """Set up one cloud device from a config entry."""
     client = HomeWizardCloudClient(
         async_get_clientsession(hass), entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD]
     )

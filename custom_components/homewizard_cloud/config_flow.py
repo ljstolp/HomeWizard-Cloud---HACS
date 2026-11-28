@@ -33,6 +33,7 @@ from homeassistant.helpers.selector import (
 from .api import AuthenticationError, CannotConnect, async_validate
 from .const import (
     CONF_DEVICE_ID,
+    CONF_DEVICE_TYPE,
     CONF_LOCATION_NAME,
     CONF_REALTIME,
     CONF_REALTIME_INTERVAL,
@@ -40,11 +41,12 @@ from .const import (
     DEFAULT_REALTIME,
     DEFAULT_REALTIME_INTERVAL,
     DEFAULT_THREE_PHASES,
+    DEVICE_TYPE_LABELS,
     DOMAIN,
     MAX_REALTIME_INTERVAL,
     MIN_REALTIME_INTERVAL,
 )
-from .protocol import DEVICE_MODELS, P1_DEVICE_TYPE, CloudDevice
+from .protocol import P1_DEVICE_TYPE, CloudDevice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,7 +85,7 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> tuple[list[CloudDevice], str | None]:
         try:
             devices = await async_validate(
-                async_get_clientsession(self.hass), email, password, device_type=None
+                async_get_clientsession(self.hass), email, password
             )
         except AuthenticationError:
             return [], "invalid_auth"
@@ -92,7 +94,7 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected error while logging in to HomeWizard")
             return [], "unknown"
-        return [d for d in devices if d.device_type in DEVICE_MODELS], None
+        return devices, None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -137,12 +139,17 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
                 if device.device_id == user_input[CONF_DEVICE_ID]:
                     return await self._async_create(device)
 
+        mixed_types = len({d.device_type for d in self._devices}) > 1
         selector = SelectSelector(
             SelectSelectorConfig(
                 options=[
                     SelectOptionDict(
                         value=d.device_id,
-                        label=f"{_title(d)} — {DEVICE_MODELS[d.device_type]}",
+                        label=(
+                            f"{_title(d)} — {DEVICE_TYPE_LABELS[d.device_type]}"
+                            if mixed_types
+                            else _title(d)
+                        ),
                     )
                     for d in self._devices
                 ],
@@ -163,6 +170,7 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_EMAIL: self._email,
                 CONF_PASSWORD: self._password,
                 CONF_DEVICE_ID: device.device_id,
+                CONF_DEVICE_TYPE: device.device_type,
                 CONF_LOCATION_NAME: device.location_name,
             },
         )
@@ -209,7 +217,7 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
         """Offer options only for P1 meters."""
-        return config_entry.data[CONF_DEVICE_ID].split("/", 1)[0] == P1_DEVICE_TYPE
+        return config_entry.data.get(CONF_DEVICE_TYPE, P1_DEVICE_TYPE) == P1_DEVICE_TYPE
 
     @staticmethod
     @callback
