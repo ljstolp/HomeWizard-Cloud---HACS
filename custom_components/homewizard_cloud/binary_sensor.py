@@ -1,4 +1,4 @@
-"""Connectivity binary sensors for the HomeWizard Cloud P1 meter."""
+"""Connectivity binary sensors for HomeWizard Cloud."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import HomeWizardCloudConfigEntry, HomeWizardCloudCoordinator
 from .entity import HomeWizardCloudEntity
+from .protocol import P1_DEVICE_TYPE
 
 PARALLEL_UPDATES = 0
 
@@ -23,9 +24,10 @@ async def async_setup_entry(
 ) -> None:
     """Add the connectivity sensors."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        [CloudConnectionSensor(coordinator), MeterOnlineSensor(coordinator)]
-    )
+    sensors = [CloudConnectionSensor(coordinator)]
+    if coordinator.device_type == P1_DEVICE_TYPE:
+        sensors.append(MeterOnlineSensor(coordinator))
+    async_add_entities(sensors)
 
 
 class CloudConnectionSensor(HomeWizardCloudEntity, BinarySensorEntity):

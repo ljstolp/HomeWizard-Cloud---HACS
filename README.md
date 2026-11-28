@@ -2,8 +2,8 @@
 
 # HomeWizard Cloud for Home Assistant
 
-**Unofficial Home Assistant integration for HomeWizard P1 meters through the
-HomeWizard cloud, for meters outside your Home Assistant network.**
+**Unofficial Home Assistant integration for HomeWizard P1 meters and Temperature
+Humidity Meters through the HomeWizard cloud.**
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories)
 [![Validate](https://github.com/Emacee/HomeWizard-Cloud---HACS/actions/workflows/validate.yml/badge.svg)](https://github.com/Emacee/HomeWizard-Cloud---HACS/actions/workflows/validate.yml)
@@ -15,7 +15,11 @@ cloud**. It is meant for a P1 meter that is *not* on the same network as Home
 Assistant, such as a second home, a relative's house, a boat or an office, where the
 local API can't be reached.
 
-If the meter *is* on the same network, use the official
+The Temperature Humidity Meter (HWE-TMP) uses the cloud only. Temperature, humidity
+and battery level arrive about once per hour. Use these readings for display only.
+Do not use them for control.
+
+If the P1 meter *is* on the same network, use the official
 [HomeWizard Energy integration](https://www.home-assistant.io/integrations/homewizard/)
 instead. It is local, officially supported and faster.
 
@@ -37,8 +41,9 @@ instead. It is local, officially supported and faster.
 | Product | Model | Status | Notes |
 |---|---|---|---|
 | **Wi-Fi P1 Meter** | HWE-P1 | ✅ Supported | Full state (power, voltage, current, energy per tariff, peak demand) plus the optional realtime power stream. Works with any firmware, because the local API (v1 or v2) is not used and does not need to be enabled. |
+| **Temperature Humidity Meter** | HWE-TMP | ✅ Supported | Cloud only. Temperature, humidity and battery level arrive about once per hour. No local API or realtime stream. |
 | Gas, water and heat meters read *through* the P1 meter | M-Bus meters connected to the smart meter | ✅ Supported | Appear as extra sensors on the P1 device (`external[]` in the cloud state). |
-| Energy Socket | HWE-SKT | ❌ Not supported | The cloud stream knows this device type, but the integration only lists P1 meters. Switching a socket would need write commands, which this integration does not implement. |
+| Energy Socket | HWE-SKT | ❌ Not supported | The cloud stream knows this device type, but the integration only lists P1 meters and Temperature Humidity Meters. Switching a socket would need write commands, which this integration does not implement. |
 | Watermeter | HWE-WTR | ❌ Not supported | On battery power it reports to the cloud only a few times a day. See [pyrech/homewizard_cloud_watermeter](https://github.com/pyrech/homewizard_cloud_watermeter). |
 | kWh Meter (1-phase / 3-phase) | HWE-KWH1, HWE-KWH3, SDM230-wifi, SDM630-wifi | ❌ Not supported | Not implemented. |
 | Plug-In Battery | HWE-BAT | ❌ Not supported | Not implemented. |
@@ -58,6 +63,7 @@ device (see [Diagnostics](#diagnostics)) are the most useful starting point.
 |---|---|
 | The P1 meter is on the same network as Home Assistant | The official [HomeWizard Energy](https://www.home-assistant.io/integrations/homewizard/) integration (local, supported, fastest) |
 | The P1 meter is on another network (second home, relative, boat, office) | **This integration** |
+| Temperature Humidity Meter (HWE-TMP) | **This integration** (cloud only) |
 | You want both, e.g. local at home plus cloud elsewhere | Both. They use different domains and don't conflict. |
 
 ### Home Assistant
@@ -87,13 +93,15 @@ Assistant's own aiohttp session.
 ## Setup
 
 1. Log in with the e-mail address and password of your HomeWizard Energy account.
-2. If the account has more than one P1 meter, pick one. To add the others, add the
-   integration again: each P1 meter is its own config entry.
+2. If the account has more than one supported device, pick one. To add the others,
+   add the integration again: each device is its own config entry.
 
 If the cloud stops accepting the login, Home Assistant shows a re-authentication
 prompt.
 
 ### Options (**Configure**)
+
+These options apply to P1 meters. The HWE-TMP has no configurable options.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -104,10 +112,13 @@ prompt.
 ## Entities
 
 Each sensor appears as soon as its field shows up in the cloud state, so what you get
-depends on the smart meter (single or three phase, gas, DSMR version).
+depends on the device and smart meter (single or three phase, gas, DSMR version).
 
 | Entity | Source field | Notes |
 |---|---|---|
+| Temperature | `active_temperature_ext_c` | HWE-TMP, °C, measurement |
+| Humidity | `active_humidity_pct` | HWE-TMP, %, measurement |
+| Battery | `battery` | HWE-TMP, Low / Medium / High; unknown for other values |
 | Power, Power phase 1–3 | `active_power_w`, `active_power_l1..3_w` | Positive = import, negative = export |
 | Voltage (phase 1–3), Current (phase 1–3) | `active_voltage_*`, `active_current_*` | |
 | Energy import / export | `total_power_import_kwh`, otherwise the sum of T1–T4 | Works with the Energy dashboard |
@@ -118,18 +129,21 @@ depends on the smart meter (single or three phase, gas, DSMR version).
 | Frequency, voltage sags/swells, power failures, Wi-Fi strength | various | Diagnostic, disabled by default |
 | DSMR version, Smart meter model | `smr_version`, `meter_model` | Diagnostic |
 | Power (realtime), Power phase 1–3 (realtime) | realtime stream | Only with the realtime option |
-| Cloud connection, P1 meter online | connection state, `online` | Binary sensors |
+| Cloud connection | connection state | Binary sensor on both device types |
+| P1 meter online | `online` | Binary sensor, P1 only |
 
-When the cloud reports the meter as offline (`online: false`), the state sensors
-become *unavailable*.
+When the cloud reports a P1 meter as offline (`online: false`), its state sensors
+become *unavailable*. HWE-TMP sensors stay available while the state stream is
+connected. The battery meter sleeps between hourly batches, so it has no meter
+online sensor. Its Wi-Fi strength sensor is disabled by default, as for P1.
 
 ## How it works
 
 1. **Login:** HTTP Basic auth with the account credentials on
    `api.homewizardeasyonline.com` returns an access token. The integration renews it
    5 minutes before it expires.
-2. **Device list:** `homes.api.homewizard.com/locations` lists the homes and P1 meters
-   of the account.
+2. **Device list:** `homes.api.homewizard.com/locations` lists the homes and supported
+   devices of the account.
 3. **State stream** (`wss://energy-app-ws.homewizard.com/ws/`): the integration sends
    `hello` with the token, then `subscribe_device`. The cloud first sends the full
    state, using the same field names as local API v1, followed by `json_patch` deltas.
@@ -137,15 +151,16 @@ become *unavailable*.
    power every second, per phase when `three_phases` is set.
 
 Both streams reconnect automatically with an increasing delay (10 s up to 5 min).
-After 120 s without data the integration resubscribes. If nothing arrives within
-another 30 s, it reconnects. Sensors stay available for 3 minutes during a reconnect,
+After 120 s without data from a P1 meter, or 2 hours from a HWE-TMP, the
+integration resubscribes. If nothing arrives within another 30 s, it reconnects. Sensors stay available for 3 minutes during a reconnect,
 so short hiccups don't leave gaps.
 
 ## Diagnostics
 
 **Device → ⋮ → Download diagnostics** gives the full last cloud message. E-mail,
-password, token, device id, serials and Wi-Fi SSID are redacted. Because the API is
-undocumented, this is the way to see which fields your meter sends through the cloud.
+password, token, device id, serials, IP addresses and Wi-Fi SSID are redacted.
+Because the API is undocumented, this is the way to see which fields your meter sends
+through the cloud.
 Please attach it to issues.
 
 Debug logging:

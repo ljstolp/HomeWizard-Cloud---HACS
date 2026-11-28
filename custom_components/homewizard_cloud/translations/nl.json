@@ -14,10 +14,10 @@
         }
       },
       "device": {
-        "title": "Kies een P1-meter",
-        "description": "Het account heeft meer dan één P1-meter. Voeg de andere toe door de integratie nog een keer toe te voegen.",
+        "title": "Kies een apparaat",
+        "description": "Kies een P1-meter of Temperature Humidity Meter. Voeg de andere toe door de integratie nog een keer toe te voegen.",
         "data": {
-          "device_id": "P1-meter"
+          "device_id": "Apparaat"
         }
       },
       "reauth_confirm": {
@@ -36,12 +36,12 @@
     "error": {
       "invalid_auth": "E-mailadres of wachtwoord klopt niet.",
       "cannot_connect": "De HomeWizard-cloud is niet bereikbaar.",
-      "no_devices": "Geen P1-meter gevonden in dit account.",
-      "device_not_found": "Dit account bevat de P1-meter van deze koppeling niet.",
+      "no_devices": "Geen ondersteund apparaat gevonden in dit account.",
+      "device_not_found": "Dit account bevat het apparaat van deze koppeling niet.",
       "unknown": "Onverwachte fout, zie het logboek."
     },
     "abort": {
-      "already_configured": "Alle P1-meters van dit account zijn al ingesteld.",
+      "already_configured": "Alle ondersteunde apparaten van dit account zijn al ingesteld.",
       "reauth_successful": "Login bijgewerkt."
     }
   },
@@ -161,6 +161,20 @@
           "2": "2",
           "3": "3",
           "4": "4"
+        }
+      },
+      "temperature": {
+        "name": "Temperatuur"
+      },
+      "humidity": {
+        "name": "Luchtvochtigheid"
+      },
+      "battery": {
+        "name": "Batterij",
+        "state": {
+          "low": "Laag",
+          "medium": "Gemiddeld",
+          "high": "Hoog"
         }
       }
     },

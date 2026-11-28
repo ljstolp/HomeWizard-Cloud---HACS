@@ -43,7 +43,12 @@ HELLO_VERSION: Final = (
 )
 
 P1_DEVICE_TYPE: Final = "p1dongle"
-STATE_MESSAGE_TYPES: Final = frozenset({"p1dongle", "energysocket", "watermeter"})
+TMP_DEVICE_TYPE: Final = "thermohygrometer"
+DEVICE_MODELS: Final = {
+    P1_DEVICE_TYPE: "Wi-Fi P1 Meter (cloud)",
+    TMP_DEVICE_TYPE: "Temperature Humidity Meter (cloud)",
+}
+STATE_MESSAGE_TYPES: Final = frozenset({*DEVICE_MODELS, "energysocket", "watermeter"})
 
 # Used when the token response carries no ``expires_in``.
 DEFAULT_TOKEN_TTL: Final = 3300
@@ -125,7 +130,14 @@ def parse_locations(
             devices.append(
                 CloudDevice(
                     device_id=device_id,
-                    name=str(raw.get("name") or "P1 Meter"),
+                    name=str(
+                        raw.get("name")
+                        or (
+                            "Temperature Humidity Meter"
+                            if kind == TMP_DEVICE_TYPE
+                            else "P1 Meter"
+                        )
+                    ),
                     device_type=kind,
                     location_id=location_id,
                     location_name=location_name,

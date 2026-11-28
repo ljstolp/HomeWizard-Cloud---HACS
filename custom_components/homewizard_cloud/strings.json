@@ -14,10 +14,10 @@
         }
       },
       "device": {
-        "title": "Choose a P1 meter",
-        "description": "The account has more than one P1 meter. Add the others by adding the integration again.",
+        "title": "Choose a device",
+        "description": "Choose a P1 meter or Temperature Humidity Meter. Add the others by adding the integration again.",
         "data": {
-          "device_id": "P1 meter"
+          "device_id": "Device"
         }
       },
       "reauth_confirm": {
@@ -36,12 +36,12 @@
     "error": {
       "invalid_auth": "E-mail address or password is incorrect.",
       "cannot_connect": "Could not reach the HomeWizard cloud.",
-      "no_devices": "No P1 meter found in this account.",
-      "device_not_found": "This account does not contain the P1 meter of this entry.",
+      "no_devices": "No supported device found in this account.",
+      "device_not_found": "This account does not contain the device of this entry.",
       "unknown": "Unexpected error, see the log."
     },
     "abort": {
-      "already_configured": "All P1 meters of this account are already set up.",
+      "already_configured": "All supported devices of this account are already set up.",
       "reauth_successful": "Login updated."
     }
   },
@@ -161,6 +161,20 @@
           "2": "2",
           "3": "3",
           "4": "4"
+        }
+      },
+      "temperature": {
+        "name": "Temperature"
+      },
+      "humidity": {
+        "name": "Humidity"
+      },
+      "battery": {
+        "name": "Battery",
+        "state": {
+          "low": "Low",
+          "medium": "Medium",
+          "high": "High"
         }
       }
     },

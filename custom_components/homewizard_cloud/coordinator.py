@@ -26,7 +26,7 @@ from .const import (
     DEFAULT_THREE_PHASES,
     DOMAIN,
 )
-from .protocol import RealtimeMeasurement
+from .protocol import P1_DEVICE_TYPE, RealtimeMeasurement
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ type HomeWizardCloudConfigEntry = ConfigEntry[HomeWizardCloudCoordinator]
 
 
 class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
-    """Owns the client and both WebSocket streams of one P1 meter."""
+    """Owns the client and WebSocket streams of one device."""
 
     config_entry: HomeWizardCloudConfigEntry
 
@@ -71,9 +71,15 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         )
         self.client = client
         self.device_id: str = entry.data[CONF_DEVICE_ID]
+        self.device_type = self.device_id.split("/", 1)[0]
         options = entry.options
-        self.realtime_enabled: bool = options.get(CONF_REALTIME, DEFAULT_REALTIME)
-        self.three_phases: bool = options.get(CONF_THREE_PHASES, DEFAULT_THREE_PHASES)
+        self.realtime_enabled: bool = (
+            self.device_type == P1_DEVICE_TYPE
+            and options.get(CONF_REALTIME, DEFAULT_REALTIME)
+        )
+        self.three_phases: bool = self.device_type == P1_DEVICE_TYPE and options.get(
+            CONF_THREE_PHASES, DEFAULT_THREE_PHASES
+        )
         self.min_interval: float = float(
             options.get(CONF_REALTIME_INTERVAL, DEFAULT_REALTIME_INTERVAL)
         )

@@ -44,7 +44,7 @@ from .const import (
     MAX_REALTIME_INTERVAL,
     MIN_REALTIME_INTERVAL,
 )
-from .protocol import CloudDevice
+from .protocol import DEVICE_MODELS, P1_DEVICE_TYPE, CloudDevice
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ def _title(device: CloudDevice) -> str:
 
 
 class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Log in, then pick a P1 meter."""
+    """Log in, then pick a device."""
 
     VERSION = 1
 
@@ -83,7 +83,7 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> tuple[list[CloudDevice], str | None]:
         try:
             devices = await async_validate(
-                async_get_clientsession(self.hass), email, password
+                async_get_clientsession(self.hass), email, password, device_type=None
             )
         except AuthenticationError:
             return [], "invalid_auth"
@@ -92,7 +92,7 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected error while logging in to HomeWizard")
             return [], "unknown"
-        return devices, None
+        return [d for d in devices if d.device_type in DEVICE_MODELS], None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -131,7 +131,7 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_device(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Pick one of several P1 meters."""
+        """Pick one of several devices."""
         if user_input is not None:
             for device in self._devices:
                 if device.device_id == user_input[CONF_DEVICE_ID]:
@@ -140,7 +140,10 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
         selector = SelectSelector(
             SelectSelectorConfig(
                 options=[
-                    SelectOptionDict(value=d.device_id, label=_title(d))
+                    SelectOptionDict(
+                        value=d.device_id,
+                        label=f"{_title(d)} — {DEVICE_MODELS[d.device_type]}",
+                    )
                     for d in self._devices
                 ],
                 mode=SelectSelectorMode.LIST,
@@ -201,6 +204,12 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"name": entry.title},
             errors=errors,
         )
+
+    @classmethod
+    @callback
+    def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
+        """Offer options only for P1 meters."""
+        return config_entry.data[CONF_DEVICE_ID].split("/", 1)[0] == P1_DEVICE_TYPE
 
     @staticmethod
     @callback

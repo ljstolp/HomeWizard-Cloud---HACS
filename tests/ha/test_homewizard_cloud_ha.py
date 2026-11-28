@@ -11,15 +11,21 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
 from aiohttp import web
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
-from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, STATE_UNAVAILABLE
+from homeassistant.const import (
+    CONF_EMAIL,
+    CONF_PASSWORD,
+    STATE_UNAVAILABLE,
+    EntityCategory,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -569,3 +575,211 @@ async def test_client_bad_password(fake_cloud) -> None:
     async with aiohttp.ClientSession() as session:
         with pytest.raises(AuthenticationError):
             await hwc_api.async_validate(session, "a@b.nl", "wrong")
+
+
+TMP_ID = "thermohygrometer/aabbcc000001"
+TMP_DEVICE = CloudDevice(TMP_ID, "Kitchen", "thermohygrometer", "1", "Home")
+TMP_MESSAGE = {
+    "type": "thermohygrometer",
+    "device": TMP_ID,
+    "identifier": TMP_ID,
+    "online": False,
+    "ip_address": "192.0.2.10",
+    "wifi_ssid": "example-ssid",
+    "wifi_strength": 88,
+    "state": {
+        "metadata": {
+            "$ip_address": "192.0.2.10",
+            "$wifi_ssid": "example-ssid",
+        },
+        "batch_send_interval_m": 60,
+        "active_temperature_ext_c": 20.28,
+        "active_humidity_pct": 45.5,
+        "battery": "high",
+        "charging_percentage_pct": 0,
+    },
+}
+
+
+async def test_thermohygrometer_discovery(hass: HomeAssistant) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with (
+        patch.object(HomeWizardCloudClient, "async_authenticate"),
+        patch.object(
+            HomeWizardCloudClient,
+            "async_get_devices",
+            return_value=[
+                DEVICE,
+                TMP_DEVICE,
+                CloudDevice("watermeter/0011", "Water", "watermeter"),
+            ],
+        ) as get_devices,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_EMAIL: "a@b.nl", CONF_PASSWORD: "x"}
+        )
+    get_devices.assert_awaited_once_with(None)
+    selector = next(iter(result["data_schema"].schema.values()))
+    labels = {option["value"]: option["label"] for option in selector.config["options"]}
+    assert set(labels) == {DEVICE_ID, TMP_ID}
+    assert "P1" in labels[DEVICE_ID]
+    assert "Temperature Humidity Meter" in labels[TMP_ID]
+    with patch(
+        "custom_components.homewizard_cloud.async_setup_entry", return_value=True
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_DEVICE_ID: TMP_ID}
+        )
+    assert result["result"].unique_id == TMP_ID
+    assert result["data"][CONF_DEVICE_ID] == TMP_ID
+
+
+async def test_thermohygrometer_entities(
+    hass: HomeAssistant, streams: FakeStreams
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=TMP_ID,
+        title="Kitchen",
+        data={**ENTRY_DATA, CONF_DEVICE_ID: TMP_ID},
+        options={
+            CONF_REALTIME: True,
+            CONF_THREE_PHASES: True,
+            CONF_REALTIME_INTERVAL: 1,
+        },
+    )
+    entry.add_to_hass(hass)
+    initial = json.loads(json.dumps(TMP_MESSAGE))
+    del initial["state"]["battery"]
+    with patch(f"{__name__}.STATE_MESSAGE", initial):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    assert not streams.realtime_started
+    assert entry.runtime_data.three_phases is False
+    assert (
+        registry.async_get_entity_id("sensor", DOMAIN, "aabbcc000001_battery") is None
+    )
+    streams.on_state(TMP_MESSAGE)
+    entry.runtime_data._push()
+    await hass.async_block_till_done()
+    assert (
+        registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, "aabbcc000001_meter_online"
+        )
+        is None
+    )
+    cloud = registry.async_get_entity_id(
+        "binary_sensor", DOMAIN, "aabbcc000001_cloud_connection"
+    )
+    assert hass.states.get(cloud).state == "on"
+    for key, value, unit, device_class in (
+        ("active_temperature_ext_c", "20.28", "°C", "temperature"),
+        ("active_humidity_pct", "45.5", "%", "humidity"),
+    ):
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"aabbcc000001_{key}"
+        )
+        state = hass.states.get(entity_id)
+        assert state.state == value
+        assert state.attributes["unit_of_measurement"] == unit
+        assert state.attributes["device_class"] == device_class
+        assert state.attributes["state_class"] == "measurement"
+    wifi = registry.async_get_entity_id("sensor", DOMAIN, "aabbcc000001_wifi_strength")
+    assert registry.async_get(wifi).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    battery_id = registry.async_get_entity_id("sensor", DOMAIN, "aabbcc000001_battery")
+    battery = hass.states.get(battery_id)
+    assert registry.async_get(battery_id).entity_category is EntityCategory.DIAGNOSTIC
+    assert registry.async_get(battery_id).disabled_by is None
+    assert battery.state == "high"
+    assert battery.attributes["device_class"] == "enum"
+    assert battery.attributes["options"] == ["low", "medium", "high"]
+    assert "unit_of_measurement" not in battery.attributes
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, TMP_ID)})
+    assert device.model == "Temperature Humidity Meter (cloud)"
+    for value in ("low", "medium", "unexpected", None, 0, ["high"]):
+        message = json.loads(json.dumps(TMP_MESSAGE))
+        message["state"]["battery"] = value
+        streams.on_state(message)
+        entry.runtime_data._push()
+        await hass.async_block_till_done()
+        assert hass.states.get(battery_id).state == (
+            value if value in ("low", "medium") else "unknown"
+        )
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    text = json.dumps(diag)
+    assert "192.0.2.10" not in text
+    assert "example-ssid" not in text
+    assert "aabbcc000001" not in text
+    assert diag["device_message"]["state"]["active_temperature_ext_c"] == 20.28
+    streams.on_state_connection(False)
+    entry.runtime_data._state_lost_at -= 181
+    entry.runtime_data._push()
+    await hass.async_block_till_done()
+    assert hass.states.get(battery_id).state == STATE_UNAVAILABLE
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("device_id", "message", "quiet"),
+    [(DEVICE_ID, STATE_MESSAGE, 120), (TMP_ID, TMP_MESSAGE, 7200)],
+)
+async def test_thermohygrometer_stream_timing(device_id, message, quiet) -> None:
+    ws = AsyncMock()
+    timeouts = []
+    messages = [
+        {"type": "response", "status": 200},
+        message,
+        {
+            "type": "json_patch",
+            "device": device_id,
+            "patch": [{"op": "replace", "path": "/wifi_strength", "value": 77}],
+        },
+    ]
+
+    async def receive(**kwargs):
+        timeouts.append(kwargs["timeout"])
+        if messages:
+            return aiohttp.WSMessage(
+                aiohttp.WSMsgType.TEXT, json.dumps(messages.pop(0)), ""
+            )
+        raise TimeoutError
+
+    ws.receive.side_effect = receive
+    session = MagicMock()
+    session.ws_connect.return_value.__aenter__ = AsyncMock(return_value=ws)
+    session.ws_connect.return_value.__aexit__ = AsyncMock(return_value=False)
+    client = HomeWizardCloudClient(session, "a@b.nl", "x")
+    states = []
+    with patch.object(client, "async_get_token", return_value="token"):
+        assert await client._state_session(
+            device_id,
+            lambda doc: states.append(json.loads(json.dumps(doc))),
+            lambda _c: None,
+        )
+    assert len(states) == 2
+    assert states[-1]["wifi_strength"] == 77
+    assert timeouts[1:] == [quiet, quiet, quiet, 30]
+    assert [call.args[0]["type"] for call in ws.send_json.await_args_list] == [
+        "hello",
+        "subscribe_device",
+        "subscribe_device",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("device_id", "supported"), [(DEVICE_ID, True), (TMP_ID, False)]
+)
+async def test_thermohygrometer_options_support(
+    hass: HomeAssistant, device_id, supported
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=device_id,
+        data={**ENTRY_DATA, CONF_DEVICE_ID: device_id},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert entry.supports_options is supported

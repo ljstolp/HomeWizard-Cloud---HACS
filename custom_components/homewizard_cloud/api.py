@@ -20,8 +20,10 @@ from .protocol import (
     AUTH_URL,
     LOCATIONS_URL,
     MAIN_WS_URL,
+    P1_DEVICE_TYPE,
     REALTIME_WS_URL,
     STATE_MESSAGE_TYPES,
+    TMP_DEVICE_TYPE,
     TOKEN_RENEW_MARGIN,
     CloudDevice,
     RealtimeMeasurement,
@@ -41,10 +43,10 @@ _LOGGER = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 HELLO_TIMEOUT = 15
-# No state message for this long → resubscribe; still nothing after another
-# STALE_GRACE seconds → reconnect. The state stream normally pushes a patch at
-# least every ~40 s.
+# Resubscribe after silence, then reconnect after STALE_GRACE more seconds.
 STALE_AFTER = 120
+# Battery meters send a batch about once per hour.
+TMP_STALE_AFTER = 2 * 60 * 60
 STALE_GRACE = 30
 # Realtime stream: reconnect when silent for this long.
 REALTIME_STALE_AFTER = 60
@@ -219,8 +221,13 @@ class HomeWizardCloudClient:
 
             document: dict[str, Any] | None = None
             resubscribed = False
+            stale_after = (
+                TMP_STALE_AFTER
+                if device_id.split("/", 1)[0] == TMP_DEVICE_TYPE
+                else STALE_AFTER
+            )
             while True:
-                timeout = STALE_GRACE if resubscribed else STALE_AFTER
+                timeout = STALE_GRACE if resubscribed else stale_after
                 try:
                     msg = await ws.receive(timeout=timeout)
                 except TimeoutError:
@@ -228,7 +235,7 @@ class HomeWizardCloudClient:
                         _LOGGER.debug("State stream stale, reconnecting")
                         return received
                     _LOGGER.debug(
-                        "State stream quiet for %s s, resubscribing", STALE_AFTER
+                        "State stream quiet for %s s, resubscribing", stale_after
                     )
                     await ws.send_json(
                         build_subscribe(device_id, self._next_message_id())
@@ -352,12 +359,15 @@ class HomeWizardCloudClient:
 
 
 async def async_validate(
-    session: aiohttp.ClientSession, email: str, password: str
+    session: aiohttp.ClientSession,
+    email: str,
+    password: str,
+    device_type: str | None = P1_DEVICE_TYPE,
 ) -> list[CloudDevice]:
-    """Log in and return the P1 devices (used by the config flow)."""
+    """Log in and return devices, filtered to P1 meters by default."""
     client = HomeWizardCloudClient(session, email, password)
     await client.async_authenticate()
-    return await client.async_get_devices()
+    return await client.async_get_devices(device_type)
 
 
 __all__ = [

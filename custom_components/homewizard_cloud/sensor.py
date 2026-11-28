@@ -1,4 +1,4 @@
-"""Sensors for the HomeWizard Cloud P1 meter."""
+"""Sensors for HomeWizard Cloud devices."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from homeassistant.const import (
     UnitOfEnergy,
     UnitOfFrequency,
     UnitOfPower,
+    UnitOfTemperature,
     UnitOfVolume,
 )
 from homeassistant.core import HomeAssistant, callback
@@ -33,7 +34,13 @@ from .coordinator import (
     HomeWizardCloudCoordinator,
 )
 from .entity import HomeWizardCloudEntity
-from .protocol import external_meters, p1_state, parse_p1_timestamp, sum_tariffs
+from .protocol import (
+    TMP_DEVICE_TYPE,
+    external_meters,
+    p1_state,
+    parse_p1_timestamp,
+    sum_tariffs,
+)
 
 PARALLEL_UPDATES = 0
 
@@ -59,7 +66,7 @@ class HWCloudSensorDescription(SensorEntityDescription):
 
 
 def _state_key(key: str, **kwargs: Any) -> HWCloudSensorDescription:
-    """Sensor that maps one key of the P1 state one-to-one."""
+    """Sensor that maps one numeric state key one-to-one."""
     return HWCloudSensorDescription(
         key=key,
         present_fn=lambda data: key in p1_state(data.device),
@@ -330,6 +337,40 @@ STATE_SENSORS: tuple[HWCloudSensorDescription, ...] = (
 )
 
 
+def _battery(data: CloudData) -> str | None:
+    value = p1_state(data.device).get("battery")
+    return (
+        value if isinstance(value, str) and value in ("low", "medium", "high") else None
+    )
+
+
+TMP_SENSORS: tuple[HWCloudSensorDescription, ...] = (
+    _state_key(
+        "active_temperature_ext_c",
+        translation_key="temperature",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    _state_key(
+        "active_humidity_pct",
+        translation_key="humidity",
+        native_unit_of_measurement=PERCENTAGE,
+        device_class=SensorDeviceClass.HUMIDITY,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    HWCloudSensorDescription(
+        key="battery",
+        translation_key="battery",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.ENUM,
+        options=["low", "medium", "high"],
+        present_fn=lambda data: "battery" in p1_state(data.device),
+        value_fn=_battery,
+    ),
+)
+
+
 REALTIME_SENSORS: tuple[HWCloudSensorDescription, ...] = (
     HWCloudSensorDescription(
         key="realtime_power_w",
@@ -400,7 +441,10 @@ async def async_setup_entry(
         if data is None:
             return
         new: list[SensorEntity] = []
-        for description in STATE_SENSORS:
+        for description in (
+            *STATE_SENSORS,
+            *(TMP_SENSORS if coordinator.device_type == TMP_DEVICE_TYPE else ()),
+        ):
             if description.key not in added and description.present_fn(data):
                 added.add(description.key)
                 new.append(HWCloudStateSensor(coordinator, description))
@@ -447,7 +491,10 @@ class HWCloudStateSensor(_HWCloudDescribedSensor):
         return (
             super().available
             and self.coordinator.data.state_available
-            and self.coordinator.data.device.get("online", True) is not False
+            and (
+                self.coordinator.device_type == TMP_DEVICE_TYPE
+                or self.coordinator.data.device.get("online", True) is not False
+            )
         )
 
 

@@ -7,10 +7,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOCS_URL, DOMAIN, MANUFACTURER
 from .coordinator import HomeWizardCloudCoordinator
+from .protocol import DEVICE_MODELS
 
 
 class HomeWizardCloudEntity(CoordinatorEntity[HomeWizardCloudCoordinator]):
-    """Base entity: one device per P1 meter."""
+    """Base entity: one device per cloud device id."""
 
     _attr_has_entity_name = True
 
@@ -23,7 +24,7 @@ class HomeWizardCloudEntity(CoordinatorEntity[HomeWizardCloudCoordinator]):
             identifiers={(DOMAIN, device_id)},
             name=coordinator.config_entry.title,
             manufacturer=MANUFACTURER,
-            model="Wi-Fi P1 Meter (cloud)",
+            model=DEVICE_MODELS[coordinator.device_type],
             serial_number=serial,
             configuration_url=DOCS_URL,
         )

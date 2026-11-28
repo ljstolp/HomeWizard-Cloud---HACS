@@ -241,3 +241,36 @@ def test_external_meters_and_state():
     assert protocol.external_meters({}) == []
     assert protocol.p1_state({"state": state}) is state
     assert protocol.p1_state({}) == {}
+
+
+def test_thermohygrometer_locations() -> None:
+    locations = [
+        {
+            "id": 1,
+            "name": "Home",
+            "devices": [
+                {"type": "p1dongle", "device_id": "p1dongle/0011"},
+                {
+                    "type": "thermohygrometer",
+                    "device_id": "thermohygrometer/aabbcc000001",
+                    "name": "Kitchen",
+                },
+                {
+                    "type": "thermohygrometer",
+                    "device_id": "thermohygrometer/aabbcc000002",
+                },
+            ],
+        },
+    ]
+    assert [device.device_id for device in protocol.parse_locations(locations)] == [
+        "p1dongle/0011"
+    ]
+    assert protocol.parse_locations(locations)[0].name == "P1 Meter"
+    devices = protocol.parse_locations(locations, "thermohygrometer")
+    assert [device.name for device in devices] == [
+        "Kitchen",
+        "Temperature Humidity Meter",
+    ]
+    assert devices[0].serial == "aabbcc000001"
+    assert devices[0].location_name == "Home"
+    assert len(protocol.parse_locations(locations, None)) == 3

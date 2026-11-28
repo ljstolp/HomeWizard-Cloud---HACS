@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 — 2026-11-28
+- Added the Temperature Humidity Meter (HWE-TMP), cloud only. Temperature, humidity
+  and battery level arrive about once per hour. Readings are for display only.
+- The device picker lists both supported device types. Each device has its own entry.
+- HWE-TMP uses the state stream with a 2-hour silence limit. It has no realtime
+  stream, phase options or meter online sensor. Readings stay available while it sleeps.
+- Added English and Dutch entity names and battery levels.
+- Diagnostics also redact IP addresses and network metadata.
+- P1 entity names, unique IDs and stream settings stay the same.
+
 ## 0.1.1 — 2026-11-07
 - Moved from the private `Emacee/ha-app` monorepo to its own public repository, so it
   can be installed through HACS as a custom repository.
