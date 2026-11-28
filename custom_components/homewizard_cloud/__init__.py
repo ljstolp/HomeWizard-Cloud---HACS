@@ -71,6 +71,6 @@ async def async_remove_config_entry_device(
 ) -> bool:
     """Allow removal only when the account no longer lists the device."""
     return not any(
-        domain == DOMAIN and device_id in entry.runtime_data.device_ids
+        domain == DOMAIN and device_id in entry.runtime_data.listed_device_ids
         for domain, device_id in device_entry.identifiers
     )

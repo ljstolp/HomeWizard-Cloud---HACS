@@ -451,8 +451,6 @@ def _async_setup_device(
     @callback
     def _add_new() -> None:
         data = coordinator.data
-        if data is None:
-            return
         new: list[SensorEntity] = []
         for description in (
             *STATE_SENSORS,

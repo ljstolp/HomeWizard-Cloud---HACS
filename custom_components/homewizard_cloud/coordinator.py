@@ -107,14 +107,14 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         self._realtime_connected = False
         self._realtime_lost_at: float | None = time.monotonic()
         self._last_state_update: float | None = None
-        self._first_state = asyncio.Event()
+        self.setup_ready = asyncio.Event()
 
         self._last_push = 0.0
         self._pending_push: CALLBACK_TYPE | None = None
         self._availability_check: CALLBACK_TYPE | None = None
         self._batch_check: CALLBACK_TYPE | None = None
         self._auth_failed = False
-        self.async_set_updated_data(self._snapshot())
+        self.async_set_updated_data(self.snapshot())
 
     # --------------------------------------------------------------- setup
 
@@ -129,26 +129,26 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         await super().async_shutdown()
 
     @callback
-    def _on_auth_failure(self) -> None:
+    def on_auth_failure(self) -> None:
         self._auth_failed = True
         self._state_connected = False
         self._realtime_connected = False
-        self.data = self._snapshot()
+        self.data = self.snapshot()
         self.async_set_update_error(AuthenticationError("HomeWizard login rejected"))
 
     # ------------------------------------------------------------ callbacks
 
     @callback
-    def _on_state(self, document: dict[str, Any]) -> None:
+    def on_state(self, document: dict[str, Any]) -> None:
         # Deep copy: the client keeps mutating its document with later patches.
         self._device = copy.deepcopy(document)
         self._last_state_update = time.time()
-        self._first_state.set()
+        self.setup_ready.set()
         self._schedule_batch_check()
         self._schedule_push()
 
     @callback
-    def _on_state_connection(self, connected: bool) -> None:
+    def on_state_connection(self, connected: bool) -> None:
         if connected == self._state_connected:
             return
         self._state_connected = connected
@@ -157,12 +157,12 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         self._schedule_push(force=True)
 
     @callback
-    def _on_realtime(self, measurement: RealtimeMeasurement) -> None:
+    def on_realtime(self, measurement: RealtimeMeasurement) -> None:
         self._realtime = measurement
         self._schedule_push()
 
     @callback
-    def _on_realtime_connection(self, connected: bool) -> None:
+    def on_realtime_connection(self, connected: bool) -> None:
         if connected == self._realtime_connected:
             return
         self._realtime_connected = connected
@@ -198,7 +198,7 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
             self._pending_push()
             self._pending_push = None
         self._last_push = time.monotonic()
-        self.async_set_updated_data(self._snapshot())
+        self.async_set_updated_data(self.snapshot())
 
     @callback
     def _schedule_availability_check(self) -> None:
@@ -249,7 +249,7 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
             return True
         return time.monotonic() - lost_at < AVAILABILITY_GRACE
 
-    def _snapshot(self) -> CloudData:
+    def snapshot(self) -> CloudData:
         return CloudData(
             device=self._device,
             realtime=self._realtime,

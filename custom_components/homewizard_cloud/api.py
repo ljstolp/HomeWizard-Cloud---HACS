@@ -196,26 +196,23 @@ class HomeWizardCloudClient:
         if not devices:
             return
         backoff = BACKOFF_MIN
-        try:
-            while True:
-                try:
-                    received = await self._state_session(devices, on_connection)
-                except (
-                    aiohttp.ClientError,
-                    TimeoutError,
-                    CannotConnect,
-                    OSError,
-                ) as err:
-                    _LOGGER.debug("State stream dropped: %s", err)
-                    received = False
-                finally:
-                    on_connection(False)
-                backoff = BACKOFF_MIN if received else min(backoff * 2, BACKOFF_MAX)
-                delay = backoff + random.uniform(0, 3)
-                _LOGGER.debug("Reconnecting state stream in %.0f s", delay)
-                await asyncio.sleep(delay)
-        finally:
-            on_connection(False)
+        while True:
+            try:
+                received = await self._state_session(devices, on_connection)
+            except (
+                aiohttp.ClientError,
+                TimeoutError,
+                CannotConnect,
+                OSError,
+            ) as err:
+                _LOGGER.debug("State stream dropped: %s", err)
+                received = False
+            finally:
+                on_connection(False)
+            backoff = BACKOFF_MIN if received else min(backoff * 2, BACKOFF_MAX)
+            delay = backoff + random.uniform(0, 3)
+            _LOGGER.debug("Reconnecting state stream in %.0f s", delay)
+            await asyncio.sleep(delay)
 
     async def _state_session(
         self,

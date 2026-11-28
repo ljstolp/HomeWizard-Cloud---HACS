@@ -1186,7 +1186,7 @@ async def fake_cloud(socket_enabled):
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    port = site._server.sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     base = f"http://127.0.0.1:{port}"
     with (
         patch.object(hwc_api, "AUTH_URL", f"{base}/token"),
@@ -1424,7 +1424,7 @@ async def test_account_devices_one_socket(hass: HomeAssistant, fake_cloud):
     ]
     second = entry.runtime_data.coordinators[TMP2_ID]
     await _wait_for(
-        lambda: second._device["state"]["active_temperature_ext_c"] == 31.25
+        lambda: second.snapshot().device["state"]["active_temperature_ext_c"] == 31.25
     )
     second._push()
     await hass.async_block_till_done()
@@ -1496,7 +1496,6 @@ async def test_quiet_device_resubscribes_on_busy_socket(fake_cloud):
                 assert seen["state_connections"] == 1
                 assert sum(sub["device"] == DEVICE_ID for sub in seen["subscribe"]) == 1
                 assert p1_states == [1234, -42]
-                assert p1_states[-1] == -42
                 assert tmp_states[0]["state"]["active_temperature_ext_c"] == 20.28
             finally:
                 task.cancel()
@@ -1549,7 +1548,12 @@ async def test_account_runtime_password_rejected(hass: HomeAssistant, fake_cloud
         entry.runtime_data.client.invalidate_token()
         for ws in state["sockets"]:
             await ws.close()
-        await _wait_for(lambda: entry.runtime_data._auth_failed)
+        await _wait_for(
+            lambda: all(
+                not coordinator.last_update_success
+                for coordinator in entry.runtime_data.coordinators.values()
+            )
+        )
         await hass.async_block_till_done()
     flows = [
         flow

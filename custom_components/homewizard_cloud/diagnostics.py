@@ -48,20 +48,18 @@ async def async_get_config_entry_diagnostics(
     devices = []
     for coordinator in account.coordinators.values():
         data = coordinator.data
-        realtime = asdict(data.realtime) if data and data.realtime else None
+        realtime = asdict(data.realtime) if data.realtime else None
         if realtime and realtime.get("timestamp"):
             realtime["timestamp"] = realtime["timestamp"].isoformat()
         devices.append(
             {
                 "realtime_enabled": coordinator.realtime_enabled,
                 "three_phases": coordinator.three_phases,
-                "state_connected": data.state_connected if data else None,
-                "state_available": data.state_available if data else None,
-                "realtime_available": data.realtime_available if data else None,
-                "last_state_update": data.last_state_update if data else None,
-                "device_message": async_redact_data(data.device, TO_REDACT)
-                if data
-                else None,
+                "state_connected": data.state_connected,
+                "state_available": data.state_available,
+                "realtime_available": data.realtime_available,
+                "last_state_update": data.last_state_update,
+                "device_message": async_redact_data(data.device, TO_REDACT),
                 "realtime": realtime,
             }
         )

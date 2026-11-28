@@ -33,7 +33,6 @@ from .protocol import DEVICE_TYPES, P1_DEVICE_TYPE, CloudDevice
 
 _LOGGER = logging.getLogger(__name__)
 
-# Setup waits for all first states together.
 FIRST_STATE_TIMEOUT = 30
 
 
@@ -68,7 +67,7 @@ class HomeWizardCloudAccount:
         self.entry = entry
         self.client = client
         self.coordinators: dict[str, HomeWizardCloudCoordinator] = {}
-        self.device_ids: set[str] = set()
+        self.listed_device_ids: set[str] = set()
         self._tasks: list[asyncio.Task] = []
         self._auth_failed = False
 
@@ -81,7 +80,7 @@ class HomeWizardCloudAccount:
             raise ConfigEntryAuthFailed(str(err)) from err
         except CannotConnect as err:
             raise ConfigEntryNotReady(str(err)) from err
-        self.device_ids = {device.device_id for device in devices}
+        self.listed_device_ids = {device.device_id for device in devices}
         if CONF_DEVICE_ID in self.entry.data:
             device_id = self.entry.data[CONF_DEVICE_ID]
             devices = [
@@ -123,7 +122,7 @@ class HomeWizardCloudAccount:
             self.client.run_state_stream(
                 {
                     coordinator.device_id: StateSubscription(
-                        coordinator._on_state,
+                        coordinator.on_state,
                         DEVICE_TYPES.get(
                             coordinator.device_type, DEVICE_TYPES[P1_DEVICE_TYPE]
                         ).stale_after,
@@ -141,8 +140,8 @@ class HomeWizardCloudAccount:
                     self.client.run_realtime_stream(
                         coordinator.device_id,
                         coordinator.three_phases,
-                        coordinator._on_realtime,
-                        coordinator._on_realtime_connection,
+                        coordinator.on_realtime,
+                        coordinator.on_realtime_connection,
                     ),
                     f"realtime_{coordinator.device_id}",
                 )
@@ -150,7 +149,7 @@ class HomeWizardCloudAccount:
             async with asyncio.timeout(FIRST_STATE_TIMEOUT):
                 await asyncio.gather(
                     *(
-                        coordinator._first_state.wait()
+                        coordinator.setup_ready.wait()
                         for coordinator in self.coordinators.values()
                     )
                 )
@@ -164,7 +163,7 @@ class HomeWizardCloudAccount:
             raise
         if not self._auth_failed:
             for coordinator in self.coordinators.values():
-                coordinator.async_set_updated_data(coordinator._snapshot())
+                coordinator.async_set_updated_data(coordinator.snapshot())
 
     def _start(self, stream: Coroutine[Any, Any, None], name: str) -> None:
         if self._auth_failed:
@@ -183,7 +182,7 @@ class HomeWizardCloudAccount:
             if not self._auth_failed:
                 self._auth_failed = True
                 for coordinator in self.coordinators.values():
-                    coordinator._on_auth_failure()
+                    coordinator.on_auth_failure()
                 self.entry.async_start_reauth(self.hass)
                 for task in self._tasks:
                     if task is not asyncio.current_task():
@@ -194,12 +193,12 @@ class HomeWizardCloudAccount:
             _LOGGER.exception("HomeWizard cloud stream stopped unexpectedly")
         finally:
             for coordinator in self.coordinators.values():
-                coordinator._first_state.set()
+                coordinator.setup_ready.set()
 
     @callback
     def _on_state_connection(self, connected: bool) -> None:
         for coordinator in self.coordinators.values():
-            coordinator._on_state_connection(connected)
+            coordinator.on_state_connection(connected)
 
     async def async_shutdown(self) -> None:
         """Stop all account streams and device timers."""
