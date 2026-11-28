@@ -239,8 +239,8 @@ def test_external_meters_and_state():
     }
     assert [m["unique_id"] for m in protocol.external_meters(state)] == ["abc"]
     assert protocol.external_meters({}) == []
-    assert protocol.p1_state({"state": state}) is state
-    assert protocol.p1_state({}) == {}
+    assert protocol.device_state({"state": state}) is state
+    assert protocol.device_state({}) == {}
 
 
 def test_thermohygrometer_locations() -> None:

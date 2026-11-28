@@ -36,8 +36,8 @@ from .coordinator import (
 from .entity import HomeWizardCloudEntity
 from .protocol import (
     TMP_DEVICE_TYPE,
+    device_state,
     external_meters,
-    p1_state,
     parse_p1_timestamp,
     sum_tariffs,
 )
@@ -69,21 +69,21 @@ def _state_key(key: str, **kwargs: Any) -> HWCloudSensorDescription:
     """Sensor that maps one numeric state key one-to-one."""
     return HWCloudSensorDescription(
         key=key,
-        present_fn=lambda data: key in p1_state(data.device),
-        value_fn=lambda data: _number(p1_state(data.device).get(key)),
+        present_fn=lambda data: key in device_state(data.device),
+        value_fn=lambda data: _number(device_state(data.device).get(key)),
         **kwargs,
     )
 
 
 def _has_external_gas(data: CloudData) -> bool:
     return any(
-        m.get("type") == "gas_meter" for m in external_meters(p1_state(data.device))
+        m.get("type") == "gas_meter" for m in external_meters(device_state(data.device))
     )
 
 
 def _total_present(direction: str) -> Callable[[CloudData], bool]:
     def _present(data: CloudData) -> bool:
-        state = p1_state(data.device)
+        state = device_state(data.device)
         return any(
             key in state
             for key in (
@@ -96,7 +96,7 @@ def _total_present(direction: str) -> Callable[[CloudData], bool]:
 
 
 def _tariff(data: CloudData) -> str | None:
-    value = p1_state(data.device).get("active_tariff")
+    value = device_state(data.device).get("active_tariff")
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -107,7 +107,7 @@ def _tariff(data: CloudData) -> str | None:
 
 def _peak_timestamp(data: CloudData) -> datetime | None:
     parsed = parse_p1_timestamp(
-        p1_state(data.device).get("montly_power_peak_timestamp")
+        device_state(data.device).get("montly_power_peak_timestamp")
     )
     if parsed is None:
         return None
@@ -119,13 +119,13 @@ def _peak_timestamp(data: CloudData) -> datetime | None:
 def _wifi_strength(data: CloudData) -> float | None:
     value = data.device.get("wifi_strength")
     if value is None:
-        value = p1_state(data.device).get("wifi_strength")
+        value = device_state(data.device).get("wifi_strength")
     return _number(value)
 
 
 def _text(key: str) -> Callable[[CloudData], str | None]:
     def _value(data: CloudData) -> str | None:
-        value = p1_state(data.device).get(key)
+        value = device_state(data.device).get(key)
         return None if value is None else str(value)
 
     return _value
@@ -214,7 +214,7 @@ STATE_SENSORS: tuple[HWCloudSensorDescription, ...] = (
         key="total_power_import_kwh",
         translation_key="total_energy_import",
         present_fn=_total_present("import"),
-        value_fn=lambda data: sum_tariffs(p1_state(data.device), "import"),
+        value_fn=lambda data: sum_tariffs(device_state(data.device), "import"),
         **ENERGY,
     ),
     *(
@@ -231,7 +231,7 @@ STATE_SENSORS: tuple[HWCloudSensorDescription, ...] = (
         key="total_power_export_kwh",
         translation_key="total_energy_export",
         present_fn=_total_present("export"),
-        value_fn=lambda data: sum_tariffs(p1_state(data.device), "export"),
+        value_fn=lambda data: sum_tariffs(device_state(data.device), "export"),
         **ENERGY,
     ),
     *(
@@ -249,7 +249,7 @@ STATE_SENSORS: tuple[HWCloudSensorDescription, ...] = (
         translation_key="active_tariff",
         device_class=SensorDeviceClass.ENUM,
         options=[str(t) for t in TARIFFS],
-        present_fn=lambda data: "active_tariff" in p1_state(data.device),
+        present_fn=lambda data: "active_tariff" in device_state(data.device),
         value_fn=_tariff,
     ),
     _state_key(
@@ -269,7 +269,9 @@ STATE_SENSORS: tuple[HWCloudSensorDescription, ...] = (
         translation_key="monthly_power_peak_timestamp",
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_registry_enabled_default=False,
-        present_fn=lambda data: "montly_power_peak_timestamp" in p1_state(data.device),
+        present_fn=lambda data: (
+            "montly_power_peak_timestamp" in device_state(data.device)
+        ),
         value_fn=_peak_timestamp,
     ),
     HWCloudSensorDescription(
@@ -280,9 +282,9 @@ STATE_SENSORS: tuple[HWCloudSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
         suggested_display_precision=3,
         present_fn=lambda data: (
-            "total_gas_m3" in p1_state(data.device) and not _has_external_gas(data)
+            "total_gas_m3" in device_state(data.device) and not _has_external_gas(data)
         ),
-        value_fn=lambda data: _number(p1_state(data.device).get("total_gas_m3")),
+        value_fn=lambda data: _number(device_state(data.device).get("total_gas_m3")),
     ),
     *(
         _state_key(
@@ -316,7 +318,8 @@ STATE_SENSORS: tuple[HWCloudSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         entity_registry_enabled_default=False,
         present_fn=lambda data: (
-            "wifi_strength" in data.device or "wifi_strength" in p1_state(data.device)
+            "wifi_strength" in data.device
+            or "wifi_strength" in device_state(data.device)
         ),
         value_fn=_wifi_strength,
     ),
@@ -324,21 +327,21 @@ STATE_SENSORS: tuple[HWCloudSensorDescription, ...] = (
         key="smr_version",
         translation_key="dsmr_version",
         entity_category=EntityCategory.DIAGNOSTIC,
-        present_fn=lambda data: "smr_version" in p1_state(data.device),
+        present_fn=lambda data: "smr_version" in device_state(data.device),
         value_fn=_text("smr_version"),
     ),
     HWCloudSensorDescription(
         key="meter_model",
         translation_key="meter_model",
         entity_category=EntityCategory.DIAGNOSTIC,
-        present_fn=lambda data: "meter_model" in p1_state(data.device),
+        present_fn=lambda data: "meter_model" in device_state(data.device),
         value_fn=_text("meter_model"),
     ),
 )
 
 
 def _battery(data: CloudData) -> str | None:
-    value = p1_state(data.device).get("battery")
+    value = device_state(data.device).get("battery")
     return (
         value if isinstance(value, str) and value in ("low", "medium", "high") else None
     )
@@ -367,7 +370,7 @@ TMP_SENSORS: tuple[HWCloudSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         device_class=SensorDeviceClass.ENUM,
         options=["low", "medium", "high"],
-        present_fn=lambda data: "battery" in p1_state(data.device),
+        present_fn=lambda data: "battery" in device_state(data.device),
         value_fn=_battery,
     ),
 )
@@ -455,7 +458,7 @@ async def async_setup_entry(
                 if description.key not in added and description.present_fn(data):
                     added.add(description.key)
                     new.append(HWCloudRealtimeSensor(coordinator, description))
-        for meter in external_meters(p1_state(data.device)):
+        for meter in external_meters(device_state(data.device)):
             key = f"external_{meter['unique_id']}"
             if key not in added:
                 added.add(key)
@@ -534,7 +537,7 @@ class HWCloudExternalSensor(HomeWizardCloudEntity, SensorEntity):
         self._attr_suggested_display_precision = 3
 
     def _meter(self) -> dict[str, Any] | None:
-        for meter in external_meters(p1_state(self.coordinator.data.device)):
+        for meter in external_meters(device_state(self.coordinator.data.device)):
             if str(meter.get("unique_id")) == self._meter_id:
                 return meter
         return None

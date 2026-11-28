@@ -318,7 +318,7 @@ def batch_deadline(message: dict[str, Any]) -> datetime | None:
     offline = _as_datetime(offline_since)
     if offline is None:
         return None
-    interval = _as_float(p1_state(message).get("batch_send_interval_m"))
+    interval = _as_float(device_state(message).get("batch_send_interval_m"))
     if interval is None or not isfinite(interval) or interval <= 0:
         interval = DEFAULT_BATCH_INTERVAL_M
     return offline + timedelta(minutes=2 * interval, seconds=BATCH_OVERDUE_MARGIN)
@@ -369,7 +369,7 @@ def parse_p1_timestamp(value: Any) -> datetime | None:
     return _as_datetime(value)
 
 
-def p1_state(message: Any) -> dict[str, Any]:
+def device_state(message: Any) -> dict[str, Any]:
     """Return the ``state`` object of a device message (empty when missing)."""
     if isinstance(message, dict) and isinstance(message.get("state"), dict):
         return message["state"]
