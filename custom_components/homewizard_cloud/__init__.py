@@ -5,6 +5,7 @@ Use the official HomeWizard integration for P1 meters with a reachable local API
 
 from __future__ import annotations
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -69,7 +70,9 @@ async def async_migrate_entry(
 async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: HomeWizardCloudConfigEntry, device_entry: dr.DeviceEntry
 ) -> bool:
-    """Allow removal only when the account no longer lists the device."""
+    """Allow removal only when the loaded account no longer lists the device."""
+    if entry.state is not ConfigEntryState.LOADED:
+        return False
     return not any(
         domain == DOMAIN and device_id in entry.runtime_data.listed_device_ids
         for domain, device_id in device_entry.identifiers

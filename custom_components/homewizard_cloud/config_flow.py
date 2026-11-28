@@ -26,7 +26,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .account import device_entry_data, migrated_device_ids
+from .account import configured_device_ids, device_entry_data
 from .api import AuthenticationError, CannotConnect, async_validate
 from .const import (
     CONF_DEVICE_ID,
@@ -96,7 +96,7 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
                 assert account is not None
                 await self.async_set_unique_id(account.account_uuid)
                 self._abort_if_unique_id_configured()
-                excluded = migrated_device_ids(self.hass, user_input[CONF_EMAIL])
+                excluded = configured_device_ids(self.hass)
                 devices = [
                     device
                     for device in account.devices

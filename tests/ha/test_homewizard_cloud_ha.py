@@ -17,7 +17,11 @@ from unittest.mock import patch
 import aiohttp
 import pytest
 from aiohttp import web
-from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
+from homeassistant.config_entries import (
+    SOURCE_USER,
+    ConfigEntryDisabler,
+    ConfigEntryState,
+)
 from homeassistant.const import (
     CONF_EMAIL,
     CONF_PASSWORD,
@@ -28,6 +32,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_platform import async_get_platforms
 from homeassistant.helpers.icon import async_get_icons
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -328,6 +333,22 @@ async def test_migration_keeps_device_and_options(hass: HomeAssistant, streams) 
         options={CONF_REALTIME: False, CONF_REALTIME_INTERVAL: 12},
     )
     entry.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    saved_device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, DEVICE_ID)},
+        name=entry.title,
+    )
+    registry = er.async_get(hass)
+    saved_entity = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        "5c2faf3c6a8a_active_power_w",
+        config_entry=entry,
+        device_id=saved_device.id,
+        suggested_object_id="existing_power",
+    )
+    assert entry.version == 1
     with patch.object(HomeWizardCloudClient, "async_authenticate") as authenticate:
         assert await async_migrate_entry(hass, entry)
         authenticate.assert_not_called()
@@ -338,11 +359,18 @@ async def test_migration_keeps_device_and_options(hass: HomeAssistant, streams) 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert set(entry.runtime_data.coordinators) == {DEVICE_ID}
-    registry = er.async_get(hass)
+    entity = registry.async_get(saved_entity.entity_id)
+    assert entity.id == saved_entity.id
+    assert entity.unique_id == "5c2faf3c6a8a_active_power_w"
     assert (
         registry.async_get_entity_id("sensor", DOMAIN, "5c2faf3c6a8a_active_power_w")
-        == "sensor.p1_meter_huis_oma_power"
+        == saved_entity.entity_id
     )
+    assert entity.device_id == saved_device.id
+    assert hass.states.get(saved_entity.entity_id).state == "1234.0"
+    device = devices.async_get(saved_device.id)
+    assert device.identifiers == {(DOMAIN, DEVICE_ID)}
+    assert device.name == "P1 meter (Huis oma)"
     assert not streams.realtime_started
     assert await hass.config_entries.async_unload(entry.entry_id)
 
@@ -404,6 +432,8 @@ class FakeStreams:
         self.devices = [DEVICE, TMP_DEVICE]
         self.reject = asyncio.Event()
         self.messages = {}
+        self.state_stopped = asyncio.Event()
+        self.realtime_stopped = asyncio.Event()
 
     async def run_state_stream(self, client, devices, on_connection):
         subscription = next(iter(devices.values()))
@@ -417,7 +447,10 @@ class FakeStreams:
             device.on_state(
                 json.loads(json.dumps(self.messages.get(device_id, self.message)))
             )
-        await self.reject.wait()
+        try:
+            await self.reject.wait()
+        finally:
+            self.state_stopped.set()
         raise AuthenticationError("revoked")
 
     async def run_realtime_stream(
@@ -427,7 +460,10 @@ class FakeStreams:
         self.three_phases = three_phases
         self.on_realtime = on_measurement
         self.on_realtime_connection = on_connection
-        await self.reject.wait()
+        try:
+            await self.reject.wait()
+        finally:
+            self.realtime_stopped.set()
         raise AuthenticationError("revoked")
 
 
@@ -1007,6 +1043,173 @@ async def test_stale_device_removal(hass: HomeAssistant, streams) -> None:
     assert await async_remove_config_entry_device(hass, entry, stale)
 
 
+@pytest.fixture(params=[CONF_DEVICE_ID, CONF_DEVICE_IDS])
+def holding_entry(hass, request):
+    key = request.param
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=1 if key == CONF_DEVICE_ID else 2,
+        unique_id=DEVICE_ID if key == CONF_DEVICE_ID else "partner-account",
+        disabled_by=ConfigEntryDisabler.USER,
+        data={
+            CONF_EMAIL: "partner@example.com",
+            CONF_PASSWORD: "secret",
+            key: DEVICE_ID if key == CONF_DEVICE_ID else [DEVICE_ID],
+        },
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_user_flow_excludes_other_entry_devices(
+    hass: HomeAssistant, holding_entry
+):
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    with (
+        patch(
+            "custom_components.homewizard_cloud.config_flow.async_validate",
+            return_value=account([DEVICE, TMP_DEVICE]),
+        ),
+        patch(
+            "custom_components.homewizard_cloud.async_setup_entry", return_value=True
+        ),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_EMAIL: "maurits@example.com", CONF_PASSWORD: "secret"},
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_DEVICE_IDS] == [TMP_ID]
+
+
+async def test_setup_excludes_other_entry_devices(
+    hass: HomeAssistant, streams, holding_entry
+):
+    streams.messages = {DEVICE_ID: STATE_MESSAGE, TMP_ID: TMP_MESSAGE}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id=ACCOUNT_ID,
+        data={
+            CONF_EMAIL: "maurits@example.com",
+            CONF_PASSWORD: "secret",
+            CONF_DEVICE_IDS: [DEVICE_ID, TMP_ID],
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert set(entry.runtime_data.coordinators) == {TMP_ID}
+    assert entry.data[CONF_DEVICE_IDS] == [TMP_ID]
+    assert not streams.realtime_started
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_shared_device_keeps_registry_owner(hass: HomeAssistant, streams):
+    streams.messages = {DEVICE_ID: STATE_MESSAGE, TMP_ID: TMP_MESSAGE}
+    old = MockConfigEntry(
+        domain=DOMAIN,
+        version=1,
+        unique_id=DEVICE_ID,
+        title="P1 meter (Huis oma)",
+        data={**ENTRY_DATA, CONF_EMAIL: "partner@example.com"},
+    )
+    old.add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        unique_id=ACCOUNT_ID,
+        title="Home",
+        data={
+            CONF_EMAIL: "maurits@example.com",
+            CONF_PASSWORD: "secret",
+            CONF_DEVICE_IDS: [DEVICE_ID, TMP_ID],
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(old.entry_id)
+    await hass.async_block_till_done()
+    assert set(old.runtime_data.coordinators) == {DEVICE_ID}
+    assert set(entry.runtime_data.coordinators) == {TMP_ID}
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, DEVICE_ID)})
+    assert device.config_entries == {old.entry_id}
+    registry = er.async_get(hass)
+    power = registry.async_get_entity_id(
+        "sensor", DOMAIN, "5c2faf3c6a8a_active_power_w"
+    )
+    assert registry.async_get(power).config_entry_id == old.entry_id
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert await hass.config_entries.async_unload(old.entry_id)
+
+
+@pytest.mark.parametrize("auth_failed", [False, True])
+async def test_manual_entity_refresh(hass: HomeAssistant, streams, auth_failed):
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data.coordinators[DEVICE_ID]
+    cloud_id = "binary_sensor.p1_meter_huis_oma_cloud_connection"
+    entity = next(
+        entity
+        for platform in async_get_platforms(hass, DOMAIN)
+        for entity in platform.entities.values()
+        if entity.entity_id == cloud_id
+    )
+    if auth_failed:
+        streams.reject.set()
+        await hass.async_block_till_done()
+        assert not coordinator.last_update_success
+    await entity.async_update()
+    await hass.async_block_till_done()
+    assert coordinator.last_update_success is not auth_failed
+    assert hass.states.get(cloud_id).state == (
+        STATE_UNAVAILABLE if auth_failed else "on"
+    )
+    assert coordinator.data.device["state"]["active_power_w"] == 1234
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert len(flows) == int(auth_failed)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_account_shutdown_cancels_streams(hass: HomeAssistant, streams):
+    entry = await _setup(hass)
+    account = entry.runtime_data
+    assert not streams.state_stopped.is_set()
+    assert not streams.realtime_stopped.is_set()
+    async with asyncio.timeout(0.5):
+        await account.async_shutdown()
+    assert streams.state_stopped.is_set()
+    assert streams.realtime_stopped.is_set()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("previously_loaded", [False, True])
+async def test_remove_device_refused_when_not_loaded(
+    hass: HomeAssistant, streams, previously_loaded
+):
+    if previously_loaded:
+        entry = await _setup(hass)
+    else:
+        entry = MockConfigEntry(
+            domain=DOMAIN, version=2, unique_id=DEVICE_ID, data=ENTRY_DATA
+        )
+        entry.add_to_hass(hass)
+    stale = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "p1dongle/removed")}
+    )
+    if previously_loaded:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    assert not await async_remove_config_entry_device(hass, entry, stale)
+
+
+def test_state_socket_timeout_uses_shortest_device():
+    subscriptions = {
+        TMP_ID: StateSubscription(lambda _doc: None, 60, TMP_DEVICE_TYPE),
+        DEVICE_ID: StateSubscription(lambda _doc: None, 10, P1_DEVICE_TYPE),
+    }
+    with patch.object(hwc_api, "STALE_GRACE", 3):
+        assert hwc_api._state_timeout(subscriptions) == 13
+
+
 # --------------------------------------------------------- client vs fake cloud
 
 
@@ -1025,6 +1228,9 @@ async def fake_cloud(socket_enabled):
         "reject_hello": 0,
         "password": "secret",
         "quiet": False,
+        "ack_only": set(),
+        "resubscribe_state": False,
+        "resubscribe_messages": {},
         "message": STATE_MESSAGE,
         "reconnected": asyncio.Event(),
         "messages": None,
@@ -1132,8 +1338,17 @@ async def fake_cloud(socket_enabled):
                             "message_id": sub["message_id"],
                         }
                     )
-                    if first and device_id in state["messages"]:
-                        await ws.send_json(state["messages"][device_id])
+                    if (
+                        device_id not in state["ack_only"]
+                        and (first or state["resubscribe_state"])
+                        and device_id in state["messages"]
+                    ):
+                        message = state["messages"][device_id]
+                        if not first:
+                            message = state["resubscribe_messages"].get(
+                                device_id, message
+                            )
+                        await ws.send_json(message)
                     continue
                 if first:
                     await ws.send_json(state["message"])
@@ -1462,10 +1677,16 @@ async def test_account_devices_one_socket(hass: HomeAssistant, fake_cloud):
     )
 
 
-async def test_quiet_device_resubscribes_on_busy_socket(fake_cloud):
+@pytest.mark.parametrize(
+    "probe_message",
+    [TMP_MESSAGE, {"type": "json_patch", "device": TMP_ID, "patch": []}],
+)
+async def test_quiet_device_resubscribes_on_busy_socket(fake_cloud, probe_message):
     seen, state = fake_cloud
     state["messages"] = {DEVICE_ID: STATE_MESSAGE, TMP_ID: TMP_MESSAGE}
     state["stream_p1"] = True
+    state["resubscribe_state"] = True
+    state["resubscribe_messages"] = {TMP_ID: probe_message}
     p1_states, tmp_states = [], []
     async with aiohttp.ClientSession() as session:
         client = HomeWizardCloudClient(session, "maurits@example.com", "secret")
@@ -1644,3 +1865,42 @@ async def test_account_realtime_options_apply_to_all_p1(
         if coordinator.device_type == P1_DEVICE_TYPE
     )
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("busy_p1", [False, True])
+async def test_acknowledged_subscription_without_state_reconnects(fake_cloud, busy_p1):
+    seen, state = fake_cloud
+    state["messages"] = {DEVICE_ID: STATE_MESSAGE, TMP_ID: TMP_MESSAGE}
+    state["stream_p1"] = busy_p1
+    quiet_device = TMP_ID if busy_p1 else DEVICE_ID
+    state["ack_only"] = {quiet_device}
+    connection = []
+    p1_states = []
+    subscriptions = {
+        DEVICE_ID: StateSubscription(p1_states.append, 0.1, P1_DEVICE_TYPE)
+    }
+    if busy_p1:
+        subscriptions[TMP_ID] = StateSubscription(
+            lambda _doc: None, 0.2, TMP_DEVICE_TYPE
+        )
+    async with aiohttp.ClientSession() as session:
+        client = HomeWizardCloudClient(session, "maurits@example.com", "secret")
+        with (
+            patch.object(hwc_api, "STALE_GRACE", 0.15),
+            patch.object(hwc_api.random, "uniform", return_value=0),
+        ):
+            task = asyncio.create_task(
+                client.run_state_stream(subscriptions, connection.append)
+            )
+            try:
+                await _wait_for(lambda: seen["state_connections"] >= 2)
+                first_socket = [sub["device"] for sub in seen["state_subscriptions"][0]]
+                assert first_socket.count(quiet_device) == 2
+                assert False in connection
+                if busy_p1:
+                    assert first_socket.count(DEVICE_ID) == 1
+                    assert p1_states
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task

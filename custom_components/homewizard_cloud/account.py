@@ -7,7 +7,6 @@ import logging
 from collections.abc import Coroutine
 from typing import Any
 
-from homeassistant.const import CONF_EMAIL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
@@ -36,14 +35,18 @@ _LOGGER = logging.getLogger(__name__)
 FIRST_STATE_TIMEOUT = 30
 
 
-def migrated_device_ids(hass: HomeAssistant, email: str) -> set[str]:
-    """Return devices reserved by entries born with the single-device format."""
-    return {
-        entry.data[CONF_DEVICE_ID]
-        for entry in hass.config_entries.async_entries(DOMAIN)
-        if CONF_DEVICE_ID in entry.data
-        and entry.data[CONF_EMAIL].lower() == email.lower()
-    }
+def configured_device_ids(
+    hass: HomeAssistant, exclude_entry_id: str | None = None
+) -> set[str]:
+    """Return devices held by other HomeWizard config entries."""
+    device_ids: set[str] = set()
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.entry_id == exclude_entry_id:
+            continue
+        device_ids.update(entry.data.get(CONF_DEVICE_IDS, ()))
+        if device_id := entry.data.get(CONF_DEVICE_ID):
+            device_ids.add(device_id)
+    return device_ids
 
 
 def device_entry_data(devices: list[CloudDevice]) -> dict[str, Any]:
@@ -102,7 +105,7 @@ class HomeWizardCloudAccount:
                 raise ConfigEntryAuthFailed(
                     "HomeWizard account does not match this entry"
                 )
-            excluded = migrated_device_ids(self.hass, self.entry.data[CONF_EMAIL])
+            excluded = configured_device_ids(self.hass, self.entry.entry_id)
             devices = [device for device in devices if device.device_id not in excluded]
             # Home Assistant refreshes cached Configure support only after a restart.
             self.hass.config_entries.async_update_entry(
@@ -179,14 +182,13 @@ class HomeWizardCloudAccount:
         try:
             await stream
         except AuthenticationError:
-            if not self._auth_failed:
-                self._auth_failed = True
-                for coordinator in self.coordinators.values():
-                    coordinator.on_auth_failure()
-                self.entry.async_start_reauth(self.hass)
-                for task in self._tasks:
-                    if task is not asyncio.current_task():
-                        task.cancel()
+            self._auth_failed = True
+            for coordinator in self.coordinators.values():
+                coordinator.on_auth_failure()
+            self.entry.async_start_reauth(self.hass)
+            for task in self._tasks:
+                if task is not asyncio.current_task():
+                    task.cancel()
         except asyncio.CancelledError:
             raise
         except Exception:

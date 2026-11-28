@@ -65,6 +65,11 @@ class StateSubscription:
     device_type: str
 
 
+def _state_timeout(devices: Mapping[str, StateSubscription]) -> float:
+    """Return the whole-socket quiet limit in seconds."""
+    return min(device.stale_after for device in devices.values()) + STALE_GRACE
+
+
 class HomeWizardCloudError(Exception):
     """Base error."""
 
@@ -237,27 +242,33 @@ class HomeWizardCloudClient:
             on_connection(True)
             documents: dict[str, dict[str, Any]] = {}
             now = time.monotonic()
-            next_subscribe = {
+            device_deadlines = {
                 device_id: now + device.stale_after
                 for device_id, device in devices.items()
             }
             last_message = now
-            socket_timeout = (
-                min(device.stale_after for device in devices.values()) + STALE_GRACE
-            )
+            socket_timeout = _state_timeout(devices)
+            probing: set[str] = set()
             while True:
                 now = time.monotonic()
                 if now >= last_message + socket_timeout:
                     _LOGGER.debug("State stream stale, reconnecting")
                     return received
-                for device_id, deadline in next_subscribe.items():
+                for device_id, deadline in device_deadlines.items():
                     if now >= deadline:
+                        if device_id in probing:
+                            _LOGGER.debug(
+                                "No state after resubscribing to %s; reconnecting",
+                                device_id,
+                            )
+                            return received
                         await ws.send_json(
                             build_subscribe(device_id, self._next_message_id())
                         )
-                        next_subscribe[device_id] = now + devices[device_id].stale_after
+                        probing.add(device_id)
+                        device_deadlines[device_id] = time.monotonic() + STALE_GRACE
                 timeout = (
-                    min(last_message + socket_timeout, *next_subscribe.values())
+                    min(last_message + socket_timeout, *device_deadlines.values())
                     - time.monotonic()
                 )
                 try:
@@ -292,7 +303,8 @@ class HomeWizardCloudClient:
                 kind = message.get("type")
                 if kind not in ("json_patch", devices[device_id].device_type):
                     continue
-                next_subscribe[device_id] = (
+                probing.discard(device_id)
+                device_deadlines[device_id] = (
                     time.monotonic() + devices[device_id].stale_after
                 )
                 if kind == "json_patch":

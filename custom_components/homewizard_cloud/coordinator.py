@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from .api import AuthenticationError
@@ -117,6 +117,12 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         self.async_set_updated_data(self.snapshot())
 
     # --------------------------------------------------------------- setup
+
+    async def _async_update_data(self) -> CloudData:
+        """Return the current snapshot without clearing an authentication failure."""
+        if self._auth_failed:
+            raise UpdateFailed("HomeWizard login rejected")
+        return self.snapshot()
 
     async def async_shutdown(self) -> None:
         """Stop streams and timers."""

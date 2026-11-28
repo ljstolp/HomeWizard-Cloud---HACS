@@ -107,8 +107,16 @@ the account no longer lists it.
 
 Existing entries keep exactly their device, entity unique ids, names and options.
 The upgrade changes the stored entry format without a cloud request. It does not
-combine old entries. A new account entry skips devices held by old entries with
-the same e-mail address. Those old entries keep their own login and streams.
+combine old entries. A new account entry skips devices held by any other entry,
+even if its e-mail address differs. Those old entries keep their own login and
+streams.
+
+To combine the old entries into one account entry, delete the old entries, then
+log in again. Deleting an entry also removes its entity customisations. A new
+login aborts as already configured while other entries hold every device.
+
+If you downgrade to 0.2, version-2 entries show a migration error because 0.2 has
+no migration handler. Nothing is deleted. Version 0.3 loads those entries again.
 
 ### Options (**Configure**)
 
@@ -171,8 +179,10 @@ default, as for P1.
 Both streams reconnect automatically with an increasing delay (10 s up to 5 min).
 Each device has its own quiet time: 120 s for a P1 meter and 2 hours for a HWE-TMP.
 A quiet device gets a new subscription on the same socket. Other devices keep
-streaming. The socket reconnects when it receives nothing for the shortest device
-quiet time plus 30 s. Thus a P1 account reconnects after 150 s of complete silence.
+streaming. If that device sends no full state or patch within another 30 s, the
+socket reconnects. A subscription response alone does not keep it alive. The
+socket also reconnects when it receives nothing for the shortest device quiet
+time plus 30 s. Thus a P1 account reconnects after 150 s of complete silence.
 Sensors stay available for 3 minutes during a reconnect, so short hiccups don't leave
 gaps.
 
