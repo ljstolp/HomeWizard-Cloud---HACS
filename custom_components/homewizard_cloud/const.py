@@ -9,6 +9,8 @@ MANUFACTURER: Final = "HomeWizard"
 DOCS_URL: Final = "https://github.com/Emacee/HomeWizard-Cloud---HACS"
 
 CONF_DEVICE_ID: Final = "device_id"
+CONF_DEVICE_IDS: Final = "device_ids"
+CONF_DEVICE_TYPES: Final = "device_types"
 CONF_DEVICE_TYPE: Final = "device_type"
 CONF_LOCATION_NAME: Final = "location_name"
 

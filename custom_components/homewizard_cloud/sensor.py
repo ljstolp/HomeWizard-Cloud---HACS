@@ -437,7 +437,15 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add sensors as soon as their value shows up in the stream."""
-    coordinator = entry.runtime_data
+    for coordinator in entry.runtime_data.coordinators.values():
+        _async_setup_device(entry, coordinator, async_add_entities)
+
+
+def _async_setup_device(
+    entry: HomeWizardCloudConfigEntry,
+    coordinator: HomeWizardCloudCoordinator,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
     added: set[str] = set()
 
     @callback

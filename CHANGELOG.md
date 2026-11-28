@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 — 2026-11-28
+- One login per account adds all supported devices, without a device picker.
+- All devices share one state WebSocket. Quiet devices get their own resubscription.
+- Each P1 meter keeps an optional realtime stream, with shared entry options.
+- Existing entries keep their device, entity ids, names and options after migration.
+- New account entries skip devices still held by old entries.
+- Reload an account entry to discover added devices. Removed devices can be deleted.
+- One rejected login starts one reauthentication prompt and makes all devices unavailable.
+- Diagnostics include every device and redact the account identity.
+
 ## 0.2.0 — 2026-11-28
 - Added the Temperature Humidity Meter (HWE-TMP), cloud only. Temperature, humidity
   and battery level arrive about once per hour. Readings are for display only.

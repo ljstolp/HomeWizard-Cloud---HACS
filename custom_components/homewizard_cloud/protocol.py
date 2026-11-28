@@ -72,9 +72,6 @@ DEVICE_TYPES: Final = {
     ),
 }
 SUPPORTED_DEVICE_TYPES: Final = frozenset(DEVICE_TYPES)
-STATE_MESSAGE_TYPES: Final = frozenset(
-    {*SUPPORTED_DEVICE_TYPES, "energysocket", "watermeter"}
-)
 # A sleeping device that misses two batches plus this margin is unavailable. The
 # interval is in minutes, like ``batch_send_interval_m``; the margin in seconds.
 DEFAULT_BATCH_INTERVAL_M: Final = 60
@@ -100,6 +97,17 @@ class CloudDevice:
     def serial(self) -> str:
         """Device id without the type prefix (``p1dongle/5c2f…`` → ``5c2f…``)."""
         return self.device_id.rsplit("/", 1)[-1]
+
+
+@dataclass(slots=True)
+class CloudAccount:
+    """Account identity and its discovered devices and locations."""
+
+    account_uuid: str
+    name: str
+    username: str
+    devices: list[CloudDevice] = field(default_factory=list)
+    location_names: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)

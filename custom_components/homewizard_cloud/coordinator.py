@@ -1,4 +1,4 @@
-"""Push coordinator: keeps the cloud streams running and fans out updates."""
+"""Device snapshots and push updates for the HomeWizard cloud."""
 
 from __future__ import annotations
 
@@ -7,19 +7,17 @@ import copy
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import async_call_later
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
-from .api import AuthenticationError, CannotConnect, HomeWizardCloudClient
+from .api import AuthenticationError
 from .const import (
     CONF_DEVICE_ID,
-    CONF_DEVICE_TYPE,
     CONF_REALTIME,
     CONF_REALTIME_INTERVAL,
     CONF_THREE_PHASES,
@@ -29,20 +27,21 @@ from .const import (
     DOMAIN,
 )
 from .protocol import (
-    DEVICE_TYPES,
     P1_DEVICE_TYPE,
     TMP_DEVICE_TYPE,
+    CloudDevice,
     RealtimeMeasurement,
     batch_deadline,
     batch_overdue,
 )
 
+if TYPE_CHECKING:
+    from .account import HomeWizardCloudAccount
+
 _LOGGER = logging.getLogger(__name__)
 
 # Entities stay available through short reconnects.
 AVAILABILITY_GRACE = 180
-# How long setup waits for the first full device state before continuing.
-FIRST_STATE_TIMEOUT = 30
 
 
 @dataclass
@@ -57,11 +56,11 @@ class CloudData:
     last_state_update: float | None = None
 
 
-type HomeWizardCloudConfigEntry = ConfigEntry[HomeWizardCloudCoordinator]
+type HomeWizardCloudConfigEntry = ConfigEntry[HomeWizardCloudAccount]
 
 
 class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
-    """Owns the client and WebSocket streams of one device."""
+    """Keep one device snapshot and push updates to its entities."""
 
     config_entry: HomeWizardCloudConfigEntry
 
@@ -69,18 +68,26 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         self,
         hass: HomeAssistant,
         entry: HomeWizardCloudConfigEntry,
-        client: HomeWizardCloudClient,
+        device: CloudDevice,
     ) -> None:
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
-            name=f"{DOMAIN} {entry.data[CONF_DEVICE_ID]}",
+            name=f"{DOMAIN} {device.device_id}",
             update_interval=None,
         )
-        self.client = client
-        self.device_id: str = entry.data[CONF_DEVICE_ID]
-        self.device_type: str = entry.data.get(CONF_DEVICE_TYPE, P1_DEVICE_TYPE)
+        self.device_id = device.device_id
+        self.device_type = device.device_type
+        self.device_name = (
+            entry.title
+            if CONF_DEVICE_ID in entry.data
+            else (
+                f"{device.name} ({device.location_name})"
+                if device.location_name and device.location_name != device.name
+                else device.name
+            )
+        )
         options = entry.options
         self.realtime_enabled: bool = (
             self.device_type == P1_DEVICE_TYPE
@@ -106,89 +113,13 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         self._pending_push: CALLBACK_TYPE | None = None
         self._availability_check: CALLBACK_TYPE | None = None
         self._batch_check: CALLBACK_TYPE | None = None
-        self._tasks: list[asyncio.Task] = []
+        self._auth_failed = False
+        self.async_set_updated_data(self._snapshot())
 
     # --------------------------------------------------------------- setup
 
-    async def _async_update_data(self) -> CloudData:
-        """Initial load only: log in, start the streams, wait for a first state."""
-        if self.data is not None:
-            return self._snapshot()
-        try:
-            await self.client.async_authenticate()
-        except AuthenticationError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except CannotConnect as err:
-            raise UpdateFailed(str(err)) from err
-
-        self._start_streams()
-        try:
-            await asyncio.wait_for(self._first_state.wait(), FIRST_STATE_TIMEOUT)
-        except TimeoutError:
-            _LOGGER.warning(
-                "No state from the HomeWizard cloud for %s within %s s; "
-                "sensors appear as soon as it arrives",
-                self.device_id,
-                FIRST_STATE_TIMEOUT,
-            )
-        return self._snapshot()
-
-    def _start_streams(self) -> None:
-        if self._tasks:
-            return
-        entry = self.config_entry
-        self._tasks.append(
-            entry.async_create_background_task(
-                self.hass,
-                self._guard(
-                    self.client.run_state_stream(
-                        self.device_id,
-                        self._on_state,
-                        self._on_state_connection,
-                        stale_after=DEVICE_TYPES.get(
-                            self.device_type, DEVICE_TYPES[P1_DEVICE_TYPE]
-                        ).stale_after,
-                    )
-                ),
-                f"{DOMAIN}_state_{self.device_id}",
-            )
-        )
-        if self.realtime_enabled:
-            self._tasks.append(
-                entry.async_create_background_task(
-                    self.hass,
-                    self._guard(
-                        self.client.run_realtime_stream(
-                            self.device_id,
-                            self.three_phases,
-                            self._on_realtime,
-                            self._on_realtime_connection,
-                        )
-                    ),
-                    f"{DOMAIN}_realtime_{self.device_id}",
-                )
-            )
-
-    async def _guard(self, stream) -> None:
-        """Turn a credential failure inside a stream into a reauth flow."""
-        try:
-            await stream
-        except AuthenticationError as err:
-            _LOGGER.error("HomeWizard cloud login rejected: %s", err)
-            self.config_entry.async_start_reauth(self.hass)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            _LOGGER.exception("HomeWizard cloud stream stopped unexpectedly")
-        finally:
-            # Do not keep setup waiting for a state that will never come.
-            self._first_state.set()
-
     async def async_shutdown(self) -> None:
         """Stop streams and timers."""
-        for task in self._tasks:
-            task.cancel()
-        self._tasks.clear()
         for unsub in (self._pending_push, self._availability_check, self._batch_check):
             if unsub is not None:
                 unsub()
@@ -196,6 +127,14 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
         self._availability_check = None
         self._batch_check = None
         await super().async_shutdown()
+
+    @callback
+    def _on_auth_failure(self) -> None:
+        self._auth_failed = True
+        self._state_connected = False
+        self._realtime_connected = False
+        self.data = self._snapshot()
+        self.async_set_update_error(AuthenticationError("HomeWizard login rejected"))
 
     # ------------------------------------------------------------ callbacks
 
@@ -236,6 +175,8 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
     @callback
     def _schedule_push(self, force: bool = False) -> None:
         """Push to entities at most once per ``min_interval`` seconds."""
+        if self._auth_failed:
+            return
         now = time.monotonic()
         wait = self.min_interval - (now - self._last_push)
         if force or wait <= 0:
@@ -251,6 +192,8 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
 
     @callback
     def _push(self) -> None:
+        if self._auth_failed:
+            return
         if self._pending_push is not None:
             self._pending_push()
             self._pending_push = None
@@ -300,7 +243,7 @@ class HomeWizardCloudCoordinator(DataUpdateCoordinator[CloudData]):
     def _available(
         self, connected: bool, lost_at: float | None, has_data: bool
     ) -> bool:
-        if not has_data:
+        if self._auth_failed or not has_data:
             return False
         if connected or lost_at is None:
             return True

@@ -11,7 +11,8 @@ import json
 import logging
 import random
 import time
-from collections.abc import Callable, Set
+from collections.abc import Callable, Mapping, Set
+from dataclasses import dataclass
 from typing import Any
 
 import aiohttp
@@ -21,9 +22,9 @@ from .protocol import (
     LOCATIONS_URL,
     MAIN_WS_URL,
     REALTIME_WS_URL,
-    STATE_MESSAGE_TYPES,
     SUPPORTED_DEVICE_TYPES,
     TOKEN_RENEW_MARGIN,
+    CloudAccount,
     CloudDevice,
     RealtimeMeasurement,
     apply_patch,
@@ -42,7 +43,7 @@ _LOGGER = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 HELLO_TIMEOUT = 15
-# Reconnect if resubscribing produces no state within this many seconds.
+# Extra quiet time before reconnecting a completely silent state socket.
 STALE_GRACE = 30
 # Realtime stream: reconnect when silent for this long.
 REALTIME_STALE_AFTER = 60
@@ -53,6 +54,15 @@ WS_HEARTBEAT = 30
 StateCallback = Callable[[dict[str, Any]], None]
 RealtimeCallback = Callable[[RealtimeMeasurement], None]
 ConnectionCallback = Callable[[bool], None]
+
+
+@dataclass(frozen=True)
+class StateSubscription:
+    """A device callback and its quiet time in seconds."""
+
+    on_state: StateCallback
+    stale_after: float
+    device_type: str
 
 
 class HomeWizardCloudError(Exception):
@@ -80,6 +90,7 @@ class HomeWizardCloudClient:
         self._token_expires: float = 0.0
         self._auth_lock = asyncio.Lock()
         self._message_id = 0
+        self.account: CloudAccount | None = None
 
     # ------------------------------------------------------------------ auth
 
@@ -107,6 +118,13 @@ class HomeWizardCloudClient:
         token = extract_token(data)
         if token is None:
             raise CannotConnect("No access token in login response")
+        account = data.get("account")
+        if isinstance(account, dict):
+            self.account = CloudAccount(
+                account_uuid=str(account.get("account_uuid") or ""),
+                name=str(account.get("name") or ""),
+                username=str(account.get("username") or ""),
+            )
         self._token = token
         self._token_expires = time.monotonic() + token_ttl(data)
         return token
@@ -150,7 +168,15 @@ class HomeWizardCloudClient:
             except (aiohttp.ClientError, TimeoutError, ValueError) as err:
                 raise CannotConnect(f"Locations request failed: {err}") from err
             try:
-                return parse_locations(data, device_types)
+                devices = parse_locations(data, device_types)
+                if self.account is not None:
+                    self.account.devices = devices
+                    self.account.location_names = [
+                        str(location.get("name") or "")
+                        for location in data
+                        if isinstance(location, dict)
+                    ]
+                return devices
             except TypeError as err:
                 raise CannotConnect(str(err)) from err
         raise CannotConnect("Locations request kept being rejected")
@@ -163,53 +189,45 @@ class HomeWizardCloudClient:
 
     async def run_state_stream(
         self,
-        device_id: str,
-        on_state: StateCallback,
+        devices: Mapping[str, StateSubscription],
         on_connection: ConnectionCallback,
-        *,
-        stale_after: float,
     ) -> None:
-        """Keep the device state stream running until cancelled.
-
-        ``on_state`` receives the full device message after every change.
-        Raises :class:`AuthenticationError` when the credentials stop working.
-        """
+        """Keep one state stream for all devices running until cancelled."""
+        if not devices:
+            return
         backoff = BACKOFF_MIN
-        while True:
-            try:
-                received = await self._state_session(
-                    device_id, on_state, on_connection, stale_after=stale_after
-                )
-            except AuthenticationError:
-                on_connection(False)
-                raise
-            except (aiohttp.ClientError, TimeoutError, CannotConnect, OSError) as err:
-                on_connection(False)
-                _LOGGER.debug("State stream for %s dropped: %s", device_id, err)
-                received = False
+        try:
+            while True:
+                try:
+                    received = await self._state_session(devices, on_connection)
+                except (
+                    aiohttp.ClientError,
+                    TimeoutError,
+                    CannotConnect,
+                    OSError,
+                ) as err:
+                    _LOGGER.debug("State stream dropped: %s", err)
+                    received = False
+                finally:
+                    on_connection(False)
+                backoff = BACKOFF_MIN if received else min(backoff * 2, BACKOFF_MAX)
+                delay = backoff + random.uniform(0, 3)
+                _LOGGER.debug("Reconnecting state stream in %.0f s", delay)
+                await asyncio.sleep(delay)
+        finally:
             on_connection(False)
-            backoff = BACKOFF_MIN if received else min(backoff * 2, BACKOFF_MAX)
-            delay = backoff + random.uniform(0, 3)
-            _LOGGER.debug("Reconnecting state stream in %.0f s", delay)
-            await asyncio.sleep(delay)
 
     async def _state_session(
         self,
-        device_id: str,
-        on_state: StateCallback,
+        devices: Mapping[str, StateSubscription],
         on_connection: ConnectionCallback,
-        *,
-        stale_after: float,
     ) -> bool:
-        """Run one state WebSocket session. Returns whether data was received."""
+        """Run one state WebSocket session. Return whether device data arrived."""
         received = False
         token = await self.async_get_token()
         async with self._session.ws_connect(MAIN_WS_URL, heartbeat=WS_HEARTBEAT) as ws:
             await ws.send_json(build_hello(token, self._next_message_id()))
-            accepted = await self._await_hello(ws)
-            if not accepted:
-                # Token may have been revoked server side: log in again. A
-                # rejected login raises AuthenticationError (→ reauth).
+            if not await self._await_hello(ws):
                 self.invalidate_token()
                 await self.async_get_token()
                 _LOGGER.warning(
@@ -217,29 +235,39 @@ class HomeWizardCloudClient:
                 )
                 return False
 
-            await ws.send_json(build_subscribe(device_id, self._next_message_id()))
+            for device_id in devices:
+                await ws.send_json(build_subscribe(device_id, self._next_message_id()))
             on_connection(True)
-            _LOGGER.debug("Subscribed to %s", device_id)
-
-            document: dict[str, Any] | None = None
-            resubscribed = False
+            documents: dict[str, dict[str, Any]] = {}
+            now = time.monotonic()
+            next_subscribe = {
+                device_id: now + device.stale_after
+                for device_id, device in devices.items()
+            }
+            last_message = now
+            socket_timeout = (
+                min(device.stale_after for device in devices.values()) + STALE_GRACE
+            )
             while True:
-                timeout = STALE_GRACE if resubscribed else stale_after
+                now = time.monotonic()
+                if now >= last_message + socket_timeout:
+                    _LOGGER.debug("State stream stale, reconnecting")
+                    return received
+                for device_id, deadline in next_subscribe.items():
+                    if now >= deadline:
+                        await ws.send_json(
+                            build_subscribe(device_id, self._next_message_id())
+                        )
+                        next_subscribe[device_id] = now + devices[device_id].stale_after
+                timeout = (
+                    min(last_message + socket_timeout, *next_subscribe.values())
+                    - time.monotonic()
+                )
                 try:
-                    msg = await ws.receive(timeout=timeout)
+                    async with asyncio.timeout(max(timeout, 0.001)):
+                        msg = await ws.receive()
                 except TimeoutError:
-                    if resubscribed:
-                        _LOGGER.debug("State stream stale, reconnecting")
-                        return received
-                    _LOGGER.debug(
-                        "State stream quiet for %s s, resubscribing", stale_after
-                    )
-                    await ws.send_json(
-                        build_subscribe(device_id, self._next_message_id())
-                    )
-                    resubscribed = True
                     continue
-
                 if msg.type in (
                     aiohttp.WSMsgType.CLOSE,
                     aiohttp.WSMsgType.CLOSED,
@@ -247,6 +275,8 @@ class HomeWizardCloudClient:
                     aiohttp.WSMsgType.ERROR,
                 ):
                     return received
+                # Socket traffic and per-device data have separate quiet times.
+                last_message = time.monotonic()
                 if msg.type != aiohttp.WSMsgType.TEXT:
                     continue
                 try:
@@ -255,36 +285,29 @@ class HomeWizardCloudClient:
                     continue
                 if not isinstance(message, dict):
                     continue
-
                 if is_auth_error(message):
-                    _LOGGER.debug("State stream reported an auth problem: %s", message)
                     self.invalidate_token()
                     await self.async_get_token()
                     return received
-
+                device_id = message.get("device")
+                if not isinstance(device_id, str) or device_id not in devices:
+                    continue
                 kind = message.get("type")
-                if kind in STATE_MESSAGE_TYPES:
-                    if message.get("device") not in (None, device_id):
-                        continue
-                    document = message
-                elif kind == "json_patch":
-                    if document is None or message.get("device") not in (
-                        None,
-                        device_id,
+                if kind not in ("json_patch", devices[device_id].device_type):
+                    continue
+                next_subscribe[device_id] = (
+                    time.monotonic() + devices[device_id].stale_after
+                )
+                if kind == "json_patch":
+                    document = documents.get(device_id)
+                    if document is None or not apply_patch(
+                        document, message.get("patch")
                     ):
                         continue
-                    if not apply_patch(document, message.get("patch")):
-                        resubscribed = False
-                        continue
-                elif kind == "error":
-                    _LOGGER.debug("State stream error message: %s", message)
-                    continue
                 else:
-                    continue
-
+                    document = documents[device_id] = message
                 received = True
-                resubscribed = False
-                on_state(document)
+                devices[device_id].on_state(document)
 
     async def _await_hello(self, ws: aiohttp.ClientWebSocketResponse) -> bool:
         deadline = time.monotonic() + HELLO_TIMEOUT
@@ -360,11 +383,14 @@ async def async_validate(
     email: str,
     password: str,
     device_types: Set[str] | None = SUPPORTED_DEVICE_TYPES,
-) -> list[CloudDevice]:
-    """Log in and return supported devices, or filter by the given types."""
+) -> CloudAccount:
+    """Log in and return account identity, locations and supported devices."""
     client = HomeWizardCloudClient(session, email, password)
     await client.async_authenticate()
-    return await client.async_get_devices(device_types)
+    await client.async_get_devices(device_types)
+    if client.account is None or not client.account.account_uuid:
+        raise CannotConnect("No account identity in login response")
+    return client.account
 
 
 __all__ = [

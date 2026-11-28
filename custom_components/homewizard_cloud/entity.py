@@ -23,7 +23,7 @@ class HomeWizardCloudEntity(CoordinatorEntity[HomeWizardCloudCoordinator]):
         description = DEVICE_TYPES.get(coordinator.device_type)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device_id)},
-            name=coordinator.config_entry.title,
+            name=coordinator.device_name,
             manufacturer=MANUFACTURER,
             model=description.model if description else "HomeWizard device (cloud)",
             serial_number=serial,

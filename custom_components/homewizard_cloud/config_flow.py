@@ -21,20 +21,17 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
-    SelectOptionDict,
-    SelectSelector,
-    SelectSelectorConfig,
-    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 
+from .account import device_entry_data, migrated_device_ids
 from .api import AuthenticationError, CannotConnect, async_validate
 from .const import (
     CONF_DEVICE_ID,
     CONF_DEVICE_TYPE,
-    CONF_LOCATION_NAME,
+    CONF_DEVICE_TYPES,
     CONF_REALTIME,
     CONF_REALTIME_INTERVAL,
     CONF_THREE_PHASES,
@@ -45,7 +42,7 @@ from .const import (
     MAX_REALTIME_INTERVAL,
     MIN_REALTIME_INTERVAL,
 )
-from .protocol import DEVICE_TYPES, P1_DEVICE_TYPE, CloudDevice
+from .protocol import P1_DEVICE_TYPE, CloudAccount
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,37 +60,26 @@ CREDENTIALS_SCHEMA = vol.Schema(
 )
 
 
-def _title(device: CloudDevice) -> str:
-    if device.location_name and device.location_name != device.name:
-        return f"{device.name} ({device.location_name})"
-    return device.name
-
-
 class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Log in, then pick a device."""
+    """Log in once for every supported device of an account."""
 
-    VERSION = 1
-
-    def __init__(self) -> None:
-        self._email: str = ""
-        self._password: str = ""
-        self._devices: list[CloudDevice] = []
+    VERSION = 2
 
     async def _validate(
         self, email: str, password: str
-    ) -> tuple[list[CloudDevice], str | None]:
+    ) -> tuple[CloudAccount | None, str | None]:
         try:
-            devices = await async_validate(
+            account = await async_validate(
                 async_get_clientsession(self.hass), email, password
             )
         except AuthenticationError:
-            return [], "invalid_auth"
+            return None, "invalid_auth"
         except CannotConnect:
-            return [], "cannot_connect"
+            return None, "cannot_connect"
         except Exception:
             _LOGGER.exception("Unexpected error while logging in to HomeWizard")
-            return [], "unknown"
-        return devices, None
+            return None, "unknown"
+        return account, None
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -101,25 +87,38 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask for the HomeWizard Energy account."""
         errors: dict[str, str] = {}
         if user_input is not None:
-            devices, error = await self._validate(
+            account, error = await self._validate(
                 user_input[CONF_EMAIL], user_input[CONF_PASSWORD]
             )
             if error:
                 errors["base"] = error
             else:
-                configured = self._async_current_ids(include_ignore=False)
-                available = [d for d in devices if d.device_id not in configured]
-                if not devices:
+                assert account is not None
+                await self.async_set_unique_id(account.account_uuid)
+                self._abort_if_unique_id_configured()
+                excluded = migrated_device_ids(self.hass, user_input[CONF_EMAIL])
+                devices = [
+                    device
+                    for device in account.devices
+                    if device.device_id not in excluded
+                ]
+                if not account.devices:
                     errors["base"] = "no_devices"
-                elif not available:
+                elif not devices:
                     return self.async_abort(reason="already_configured")
                 else:
-                    self._email = user_input[CONF_EMAIL]
-                    self._password = user_input[CONF_PASSWORD]
-                    self._devices = available
-                    if len(available) == 1:
-                        return await self._async_create(available[0])
-                    return await self.async_step_device()
+                    return self.async_create_entry(
+                        title=(
+                            account.location_names[0]
+                            if len(account.location_names) == 1
+                            else account.name
+                        ),
+                        data={
+                            CONF_EMAIL: user_input[CONF_EMAIL],
+                            CONF_PASSWORD: user_input[CONF_PASSWORD],
+                            **device_entry_data(devices),
+                        },
+                    )
 
         return self.async_show_form(
             step_id="user",
@@ -127,51 +126,6 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
                 CREDENTIALS_SCHEMA, user_input
             ),
             errors=errors,
-        )
-
-    async def async_step_device(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Pick one of several devices."""
-        if user_input is not None:
-            for device in self._devices:
-                if device.device_id == user_input[CONF_DEVICE_ID]:
-                    return await self._async_create(device)
-
-        mixed_types = len({d.device_type for d in self._devices}) > 1
-        selector = SelectSelector(
-            SelectSelectorConfig(
-                options=[
-                    SelectOptionDict(
-                        value=d.device_id,
-                        label=(
-                            f"{_title(d)} — {DEVICE_TYPES[d.device_type].default_name}"
-                            if mixed_types
-                            else _title(d)
-                        ),
-                    )
-                    for d in self._devices
-                ],
-                mode=SelectSelectorMode.LIST,
-            )
-        )
-        return self.async_show_form(
-            step_id="device",
-            data_schema=vol.Schema({vol.Required(CONF_DEVICE_ID): selector}),
-        )
-
-    async def _async_create(self, device: CloudDevice) -> ConfigFlowResult:
-        await self.async_set_unique_id(device.device_id)
-        self._abort_if_unique_id_configured()
-        return self.async_create_entry(
-            title=_title(device),
-            data={
-                CONF_EMAIL: self._email,
-                CONF_PASSWORD: self._password,
-                CONF_DEVICE_ID: device.device_id,
-                CONF_DEVICE_TYPE: device.device_type,
-                CONF_LOCATION_NAME: device.location_name,
-            },
         )
 
     async def async_step_reauth(
@@ -187,21 +141,29 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            devices, error = await self._validate(
+            account, error = await self._validate(
                 user_input[CONF_EMAIL], user_input[CONF_PASSWORD]
             )
             if error:
                 errors["base"] = error
-            elif entry.unique_id not in {d.device_id for d in devices}:
-                errors["base"] = "device_not_found"
             else:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    data_updates={
-                        CONF_EMAIL: user_input[CONF_EMAIL],
-                        CONF_PASSWORD: user_input[CONF_PASSWORD],
-                    },
-                )
+                assert account is not None
+                if CONF_DEVICE_ID in entry.data:
+                    if entry.data[CONF_DEVICE_ID] not in {
+                        device.device_id for device in account.devices
+                    }:
+                        errors["base"] = "device_not_found"
+                else:
+                    await self.async_set_unique_id(account.account_uuid)
+                    self._abort_if_unique_id_mismatch()
+                if not errors:
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        data_updates={
+                            CONF_EMAIL: user_input[CONF_EMAIL],
+                            CONF_PASSWORD: user_input[CONF_PASSWORD],
+                        },
+                    )
 
         return self.async_show_form(
             step_id="reauth_confirm",
@@ -216,7 +178,12 @@ class HomeWizardCloudConfigFlow(ConfigFlow, domain=DOMAIN):
     @callback
     def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
         """Offer options only for P1 meters."""
-        return config_entry.data.get(CONF_DEVICE_TYPE, P1_DEVICE_TYPE) == P1_DEVICE_TYPE
+        if CONF_DEVICE_ID in config_entry.data:
+            return (
+                config_entry.data.get(CONF_DEVICE_TYPE, P1_DEVICE_TYPE)
+                == P1_DEVICE_TYPE
+            )
+        return P1_DEVICE_TYPE in config_entry.data.get(CONF_DEVICE_TYPES, {}).values()
 
     @staticmethod
     @callback

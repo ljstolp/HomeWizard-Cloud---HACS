@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "HomeWizard Energy-account",
-        "description": "Log in met het account dat je in de HomeWizard Energy-app gebruikt. De data komt via de HomeWizard-cloud, dus dit werkt ook als de P1-meter niet in hetzelfde netwerk zit als Home Assistant. Gebruik de officiële HomeWizard-integratie als de lokale API bereikbaar is.",
+        "description": "Log één keer in met je HomeWizard Energy-account. Alle ondersteunde apparaten worden via de HomeWizard-cloud toegevoegd. Gebruik de officiële HomeWizard-integratie voor een P1-meter waarvan de lokale API bereikbaar is.",
         "data": {
           "email": "E-mailadres",
           "password": "Wachtwoord"
@@ -11,13 +11,6 @@
         "data_description": {
           "email": "Het e-mailadres van je HomeWizard Energy-account.",
           "password": "Het wachtwoord van dat account."
-        }
-      },
-      "device": {
-        "title": "Kies een apparaat",
-        "description": "Kies een P1-meter of Temperature Humidity Meter. Voeg de andere toe door de integratie nog een keer toe te voegen.",
-        "data": {
-          "device_id": "Apparaat"
         }
       },
       "reauth_confirm": {
@@ -41,8 +34,9 @@
       "unknown": "Onverwachte fout, zie het logboek."
     },
     "abort": {
-      "already_configured": "Alle ondersteunde apparaten van dit account zijn al ingesteld.",
-      "reauth_successful": "Login bijgewerkt."
+      "already_configured": "Dit account of alle ondersteunde apparaten zijn al ingesteld.",
+      "reauth_successful": "Login bijgewerkt.",
+      "unique_id_mismatch": "Log in met het HomeWizard-account van deze koppeling."
     }
   },
   "options": {
@@ -55,10 +49,11 @@
           "realtime_interval": "Minimale tijd tussen updates"
         },
         "data_description": {
-          "realtime": "Vermogen per seconde via een tweede WebSocket, naast de gewone statusstream.",
+          "realtime": "Vermogen per seconde via één extra WebSocket per P1-meter.",
           "three_phases": "Vraag de realtime-stream ook om het vermogen per fase.",
           "realtime_interval": "Home Assistant schrijft nieuwe waarden hooguit zo vaak. Lager betekent meer databasebelasting."
-        }
+        },
+        "description": "Deze instellingen gelden voor elke P1-meter in deze accountkoppeling."
       }
     }
   },

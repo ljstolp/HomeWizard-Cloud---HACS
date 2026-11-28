@@ -23,10 +23,11 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add the connectivity sensors."""
-    coordinator = entry.runtime_data
-    sensors = [CloudConnectionSensor(coordinator)]
-    if coordinator.device_type == P1_DEVICE_TYPE:
-        sensors.append(MeterOnlineSensor(coordinator))
+    sensors = []
+    for coordinator in entry.runtime_data.coordinators.values():
+        sensors.append(CloudConnectionSensor(coordinator))
+        if coordinator.device_type == P1_DEVICE_TYPE:
+            sensors.append(MeterOnlineSensor(coordinator))
     async_add_entities(sensors)
 
 

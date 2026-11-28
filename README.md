@@ -93,19 +93,32 @@ Assistant's own aiohttp session.
 ## Setup
 
 1. Log in with the e-mail address and password of your HomeWizard Energy account.
-2. If the account has more than one supported device, pick one. To add the others,
-   add the integration again: each device is its own config entry.
+2. The integration adds all supported devices in one account entry. There is no
+   device picker. Each account needs one login and one stored password.
 
-If the cloud stops accepting the login, Home Assistant shows a re-authentication
-prompt.
+If the cloud stops accepting the login, Home Assistant asks you to log in again
+once for that entry. All its devices stay unavailable until the login works.
+
+Reload the entry after you add a device to the HomeWizard account. The new device
+then appears in Home Assistant. You can remove a device from Home Assistant after
+the account no longer lists it.
+
+### Upgrading from 0.2
+
+Existing entries keep exactly their device, entity unique ids, names and options.
+The upgrade changes the stored entry format without a cloud request. It does not
+combine old entries. A new account entry skips devices held by old entries with
+the same e-mail address. Those old entries keep their own login and streams.
 
 ### Options (**Configure**)
 
-These options apply to P1 meters. The HWE-TMP has no configurable options.
+These options apply to every P1 meter in the entry. An entry with only HWE-TMP
+meters has no **Configure** button. After you add the first P1 meter or remove
+the last one, restart Home Assistant to update the **Configure** button.
 
 | Option | Default | Meaning |
 |---|---|---|
-| Realtime power stream | on | A second WebSocket with second-by-second power. |
+| Realtime power stream | on | One extra WebSocket per P1 meter with second-by-second power. |
 | Realtime power per phase | on | Also requests L1–L3 from the realtime stream. |
 | Minimum time between updates | 5 s | Home Assistant writes new values at most this often (1–60 s). Lower values put more load on the recorder. |
 
@@ -148,21 +161,26 @@ default, as for P1.
 2. **Device list:** `homes.api.homewizard.com/locations` lists the homes and supported
    devices of the account.
 3. **State stream** (`wss://energy-app-ws.homewizard.com/ws/`): the integration sends
-   `hello` with the token, then `subscribe_device`. The cloud first sends the full
-   state, using the same field names as local API v1, followed by `json_patch` deltas.
+   `hello` with the token, then `subscribe_device` for each device on one socket.
+   The cloud sends each device's full state, using the same field names as local
+   API v1, followed by `json_patch` deltas. Each message carries its device id.
 4. **Realtime stream** (`wss://tsdb-reader.homewizard.com/devices/date/now`, optional):
-   power every second, per phase when `three_phases` is set.
+   one connection per P1 meter, with power every second and per phase when
+   `three_phases` is set.
 
 Both streams reconnect automatically with an increasing delay (10 s up to 5 min).
-After 120 s without data from a P1 meter, or 2 hours from a HWE-TMP, the
-integration resubscribes. If nothing arrives within another 30 s, it reconnects.
+Each device has its own quiet time: 120 s for a P1 meter and 2 hours for a HWE-TMP.
+A quiet device gets a new subscription on the same socket. Other devices keep
+streaming. The socket reconnects when it receives nothing for the shortest device
+quiet time plus 30 s. Thus a P1 account reconnects after 150 s of complete silence.
 Sensors stay available for 3 minutes during a reconnect, so short hiccups don't leave
 gaps.
 
 ## Diagnostics
 
-**Device → ⋮ → Download diagnostics** gives the full last cloud message. E-mail,
-password, token, device id, serials, IP addresses and Wi-Fi SSID are redacted.
+**Device → ⋮ → Download diagnostics** gives the last cloud message for each device.
+Account UUID, username, name, e-mail, password, token, device ids, serials,
+IP addresses and Wi-Fi SSID are redacted.
 Because the API is undocumented, this is the way to see which fields your meter sends
 through the cloud.
 Please attach it to issues.

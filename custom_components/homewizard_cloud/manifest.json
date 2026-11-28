@@ -7,9 +7,9 @@
   "config_flow": true,
   "dependencies": [],
   "documentation": "https://github.com/Emacee/HomeWizard-Cloud---HACS",
-  "integration_type": "device",
+  "integration_type": "hub",
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/Emacee/HomeWizard-Cloud---HACS/issues",
   "requirements": [],
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

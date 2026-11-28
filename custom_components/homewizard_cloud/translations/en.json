@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "HomeWizard Energy account",
-        "description": "Log in with the account you use in the HomeWizard Energy app. Data is read through the HomeWizard cloud, so this works when the P1 meter is not on the same network as Home Assistant. Use the official HomeWizard integration when the local API is reachable.",
+        "description": "Log in once with your HomeWizard Energy account. All supported devices are added through the HomeWizard cloud. For a P1 meter with a reachable local API, use the official HomeWizard integration.",
         "data": {
           "email": "E-mail",
           "password": "Password"
@@ -11,13 +11,6 @@
         "data_description": {
           "email": "The e-mail address of your HomeWizard Energy account.",
           "password": "The password of that account."
-        }
-      },
-      "device": {
-        "title": "Choose a device",
-        "description": "Choose a P1 meter or Temperature Humidity Meter. Add the others by adding the integration again.",
-        "data": {
-          "device_id": "Device"
         }
       },
       "reauth_confirm": {
@@ -41,8 +34,9 @@
       "unknown": "Unexpected error, see the log."
     },
     "abort": {
-      "already_configured": "All supported devices of this account are already set up.",
-      "reauth_successful": "Login updated."
+      "already_configured": "This account or all its supported devices are already set up.",
+      "reauth_successful": "Login updated.",
+      "unique_id_mismatch": "Log in with the HomeWizard account of this entry."
     }
   },
   "options": {
@@ -55,10 +49,11 @@
           "realtime_interval": "Minimum time between updates"
         },
         "data_description": {
-          "realtime": "Second-by-second power through a second WebSocket, next to the normal state stream.",
+          "realtime": "Second-by-second power through one extra WebSocket per P1 meter.",
           "three_phases": "Ask the realtime stream for the power of each phase as well.",
           "realtime_interval": "Home Assistant writes new values at most this often. Lower means more database load."
-        }
+        },
+        "description": "These settings apply to every P1 meter in this account entry."
       }
     }
   },
